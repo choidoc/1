@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="서원가스 현장 체크 · 거래처 관리">
+<title>서원가스 현장체크</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b57d0'/%3E%3Cpath d='M16 6c3 5 6 6.6 6 10.4A6 6 0 0 1 10 16.4C10 12.6 13 11 16 6z' fill='%23fff'/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <div class="top-row">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3c2.6 4 5 5.6 5 9a5 5 0 0 1-10 0c0-3.4 2.4-5 5-9z" fill="#fff"/><path d="M12 11.2c1.1 1.7 2 2.4 2 3.6a2 2 0 1 1-4 0c0-1.2.9-1.9 2-3.6z" fill="#0b57d0"/></svg>
+        </div>
+        <div>
+          <div class="brand-title">서원가스 현장체크</div>
+          <div class="brand-sub" id="brandSub">거래처 224곳 · 체크 기록 727건</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="sync-pill" id="syncPill"><span class="dot" id="syncDot"></span><span id="syncText">불러오는 중</span></span>
+        <button class="icon-btn" id="btnSyncTop" aria-label="구글 시트와 동기화">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="searchbar" id="searchWrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <input id="search" type="search" inputmode="search" enterkeyhint="search"
+             placeholder="거래처명 · 주소 · 보일러/탱크" autocomplete="off" aria-label="거래처 검색">
+      <button class="clear-btn" id="searchClear" aria-label="검색어 지우기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+    </div>
+
+    <div class="chips" id="chips" role="group" aria-label="거래처 필터">
+      <button class="chip" data-filter="all" aria-pressed="true">전체 <span class="n" id="nAll">0</span></button>
+      <button class="chip" data-filter="monthly" aria-pressed="false">매달 <span class="n" id="nMonthly">0</span></button>
+      <button class="chip alert" data-filter="due" aria-pressed="false">들를 때 된 곳 <span class="n" id="nDue">0</span></button>
+      <button class="chip" data-filter="unpaid" aria-pressed="false">미수금 <span class="n" id="nUnpaid">0</span></button>
+    </div>
+  </header>
+
+  <!-- 거래처 목록 -->
+  <main class="view active" id="view-list">
+    <div class="list-head">
+      <div class="list-count" id="listCount">거래처</div>
+      <button class="sort-btn" id="sortBtn">매달 먼저</button>
+    </div>
+    <div class="list" id="list"></div>
+    <button class="load-more hidden" id="loadMore">더 보기</button>
+  </main>
+
+  <!-- 기록 -->
+  <main class="view" id="view-log">
+    <div class="tab-head">
+      <h1 class="tab-title">체크 기록</h1>
+      <p class="tab-sub" id="logSub">최근에 남긴 현장 체크</p>
+    </div>
+    <div class="stat-row">
+      <div class="stat"><div class="k">오늘</div><div class="v"><span id="statToday">0</span><small>건</small></div></div>
+      <div class="stat"><div class="k">이번 달</div><div class="v"><span id="statMonth">0</span><small>건</small></div></div>
+      <div class="stat"><div class="k">동기화 대기</div><div class="v"><span id="statPending">0</span><small>건</small></div></div>
+    </div>
+    <div id="logList"></div>
+  </main>
+
+  <!-- 설정 -->
+  <main class="view" id="view-settings">
+    <div class="tab-head">
+      <h1 class="tab-title">설정 · 동기화</h1>
+      <p class="tab-sub">구글 시트와 연결하면 폰에서 입력한 체크가 장부에 바로 쌓입니다.</p>
+    </div>
+
+    <div class="section">
+      <div class="panel">
+        <div class="panel-head">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b57d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/><path d="M8 15h4"/></svg>
+          <h2>구글 시트 연결</h2>
+          <span class="hint" id="connState">미연결</span>
+        </div>
+        <div class="panel-body">
+          <label class="field-label" for="scriptUrl">Apps Script 웹 앱 URL</label>
+          <input class="input" id="scriptUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+          <div class="btn-row">
+            <button class="btn" id="btnTest">연결 확인</button>
+            <button class="btn primary" id="btnSaveUrl">저장</button>
+          </div>
+          <div class="note-box" id="connNote">아직 연결 전입니다. 연결 없이도 기록은 폰에 저장되고, 연결하면 시트로 올라갑니다.</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b57d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+          <h2>동기화</h2>
+        </div>
+        <div class="panel-body">
+          <div class="kv"><span class="k">마지막 동기화</span><span class="v" id="lastSync">—</span></div>
+          <div class="kv"><span class="k">시트에 올릴 기록</span><span class="v" id="pendingCount">0건</span></div>
+          <div class="kv"><span class="k">불러온 거래처</span><span class="v" id="loadedCount">0곳</span></div>
+          <div class="btn-row">
+            <button class="btn primary" id="btnSyncNow">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+              지금 동기화
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b57d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          <h2>데이터 가져오기 · 내보내기</h2>
+        </div>
+        <div class="panel-body">
+          <div class="btn-row">
+            <button class="btn" id="btnExportJson">JSON 내보내기</button>
+            <button class="btn" id="btnImportJson">JSON 가져오기</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btnExportXlsx">엑셀 내보내기</button>
+            <button class="btn" id="btnImportXlsx">엑셀 가져오기</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="btnSample">샘플 데이터로 둘러보기</button>
+          </div>
+          <input type="file" id="fileJson" accept=".json,application/json" class="hidden">
+          <input type="file" id="fileXlsx" accept=".xlsx,.xls" class="hidden">
+          <div class="note-box" id="dataNote">내보낸 파일은 폰에 저장됩니다. 시트에 있는 자료는 여기로 백업해 두면 현장에서 인터넷이 없어도 그대로 보입니다.</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b57d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7z"/></svg>
+          <h2>시트에 연결하는 방법</h2>
+        </div>
+        <div class="panel-body">
+          <ol class="steps">
+            <li>구글 시트 <b>확장 프로그램 → Apps Script</b>를 엽니다.</li>
+            <li>아래 <b>Code.gs 복사</b>를 눌러 편집기의 기본 코드를 지우고 붙여넣습니다.</li>
+            <li><b>배포 → 새 배포 → 웹 앱</b>, 실행은 <b>나</b>, 액세스는 <b>모든 사용자</b>로 배포합니다.</li>
+            <li>나온 웹 앱 주소(<b>/exec</b>로 끝남)를 위 칸에 붙여넣고 <b>저장</b>합니다.</li>
+          </ol>
+          <div class="btn-row">
+            <button class="btn" id="btnCopyCode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+              Code.gs 복사
+            </button>
+            <a class="btn ghost" href="apps-script/Code.gs" target="_blank" rel="noopener" download>파일 열기</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>앱 정보</h2></div>
+        <div class="panel-body">
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.0.0</span></div>
+          <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
+          <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn danger" id="btnReset">이 폰의 데이터 비우기</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 하단 탭 -->
+  <nav class="nav" aria-label="주요 화면">
+    <button class="nav-btn" data-tab="list" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+      거래처
+    </button>
+    <button class="nav-btn" data-tab="log">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+      기록
+      <span class="bubble hidden" id="navBubble">0</span>
+    </button>
+    <button class="nav-btn" data-tab="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 3V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 9h0a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 2z"/></svg>
+      설정
+    </button>
+  </nav>
+</div>
+
+<!-- 체크 입력 시트 -->
+<div class="scrim" id="scrim"></div>
+
+<section class="sheet" id="checkSheet" role="dialog" aria-modal="true" aria-labelledby="checkTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="checkTitle">체크 기록</h2>
+      <div class="s" id="checkSub"></div>
+    </div>
+    <button class="close-x" id="checkClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <div class="block">
+      <div class="block-title">계량기 <span class="req">숫자만</span><span class="right" id="prevMeter">직전 —</span></div>
+      <input class="meter-input" id="meterInput" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off">
+      <div class="usage-row">
+        <span>사용량</span>
+        <span class="usage-badge" id="usageBadge">—</span>
+        <span class="muted" id="usageHint">계량기를 입력하면 자동으로 계산됩니다</span>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">용기 상태 <span class="right">○ 사용중 · ● 사용전</span></div>
+      <div class="side" data-side="left">
+        <div class="side-top">
+          <span class="side-name">좌측</span>
+          <span class="side-preview" data-preview="left">—</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div class="seg" role="group" aria-label="좌측 용기 상태">
+            <button type="button" data-state="O" data-side="left" class="on" aria-pressed="true">○ 사용중</button>
+            <button type="button" data-state="X" data-side="left" class="off" aria-pressed="false">● 사용전</button>
+          </div>
+          <div class="stepper">
+            <button type="button" data-step="-1" data-side="left" aria-label="좌측 개수 줄이기">−</button>
+            <span class="val" data-count="left">2</span>
+            <button type="button" data-step="1" data-side="left" aria-label="좌측 개수 늘리기">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="side" data-side="right">
+        <div class="side-top">
+          <span class="side-name">우측</span>
+          <span class="side-preview" data-preview="right">—</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div class="seg" role="group" aria-label="우측 용기 상태">
+            <button type="button" data-state="O" data-side="right" class="on" aria-pressed="false">○ 사용중</button>
+            <button type="button" data-state="X" data-side="right" class="off" aria-pressed="true">● 사용전</button>
+          </div>
+          <div class="stepper">
+            <button type="button" data-step="-1" data-side="right" aria-label="우측 개수 줄이기">−</button>
+            <span class="val" data-count="right">2</span>
+            <button type="button" data-step="1" data-side="right" aria-label="우측 개수 늘리기">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="block-title" style="margin-top:14px">용기 규격</div>
+      <div class="pills sizes" id="sizePills">
+        <button type="button" class="pill" data-size="20">20kg</button>
+        <button type="button" class="pill" data-size="30">30kg</button>
+        <button type="button" class="pill" data-size="50">50kg</button>
+        <button type="button" class="pill" data-size="100">100kg</button>
+      </div>
+      <div class="block-title" style="margin-top:14px">잔량</div>
+      <div class="pills" id="levelPills">
+        <button type="button" class="pill" data-level="100">100%</button>
+        <button type="button" class="pill" data-level="75">75%</button>
+        <button type="button" class="pill" data-level="50">50%</button>
+        <button type="button" class="pill" data-level="25">25%</button>
+        <button type="button" class="pill" data-level="0">0%</button>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">메모</div>
+      <textarea class="memo" id="memoInput" placeholder="예) 가스통 1개 교체, 다음 주 다시" rows="2"></textarea>
+      <div class="quick-chips" id="memoChips">
+        <button type="button" class="qchip">가스통 교체</button>
+        <button type="button" class="qchip">부재중</button>
+        <button type="button" class="qchip">연락처 변경</button>
+        <button type="button" class="qchip">검침만</button>
+      </div>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" id="checkCancel">취소</button>
+    <button class="btn primary" id="checkSave">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+      저장
+    </button>
+  </div>
+</section>
+
+<!-- 거래처 상세 -->
+<section class="sheet tall" id="detailSheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="detailTitle">거래처</h2>
+      <div class="s" id="detailSub"></div>
+    </div>
+    <button class="close-x" id="detailClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body" id="detailBody"></div>
+  <div class="sheet-foot">
+    <button class="btn" id="detailTel">전화</button>
+    <button class="btn primary" id="detailCheck">체크 기록</button>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

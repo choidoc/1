@@ -1,0 +1,389 @@
+/**
+ * 서원가스 현장체크 — Google Apps Script 백엔드
+ * ------------------------------------------------------------------
+ * 설치 방법 (한 번만)
+ * 1. 구글 시트 [확장 프로그램] → [Apps Script] 를 엽니다.
+ * 2. 기본 코드를 모두 지우고 이 파일 내용을 그대로 붙여넣습니다.
+ * 3. [배포] → [새 배포] → 유형 "웹 앱"
+ *    - 설명: 서원가스 현장체크
+ *    - 다음 사용자로 실행: "나"
+ *    - 액세스 권한: "모든 사용자"
+ * 4. 배포 후 나오는 웹 앱 URL(.../exec)을 복사해 앱 [설정]에 붙여넣습니다.
+ * 5. 코드를 고친 뒤에는 [배포] → [배포 관리] → 연필 → 버전 "새 버전"으로 다시 배포합니다.
+ *
+ * 시트 구조 (탭 이름이 다르면 아래 CONFIG 만 고치면 됩니다)
+ *   거래처현황   : 거래처코드, 거래처명, 연락처, 주소, 최근체크일, 최근계량기,
+ *                  용기상태, 최근검침일(V020), 최근검침(V020), 누적매출, 누적수금,
+ *                  미수금, 비고, 연락처표시, 연락처 원본명, 구분, 최근잔량
+ *   방문·체크기록: 일자, 요일, 거래처코드, 거래처명, 계량기, 용기상태,
+ *                  원본 메모, 출처, 잔량(%), 사용량
+ *   최근거래내역 : 일자, 거래처코드, 거래처명, 구분, 품목, 규격, 수량, 단가, 금액,
+ *                  메모(검침 전~후), 비고
+ */
+
+var VERSION = '1.0.0';
+
+var CONFIG = {
+  customers: '거래처현황',
+  checks: '방문·체크기록',
+  transactions: '최근거래내역',
+  bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
+  customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
+  customerTx: 60          // 거래처 상세에 내려줄 거래 건수
+};
+
+/* ------------------------------------------------------------------ */
+/*  라우팅                                                            */
+/* ------------------------------------------------------------------ */
+
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  var action = p.action || 'bootstrap';
+  var out;
+  try {
+    if (action === 'ping') {
+      out = {
+        ok: true,
+        version: VERSION,
+        sheet: SpreadsheetApp.getActiveSpreadsheet().getName(),
+        time: nowIso()
+      };
+    } else if (action === 'bootstrap') {
+      out = bootstrap(p);
+    } else if (action === 'customer') {
+      out = customerDetail(p.code);
+    } else {
+      out = { ok: false, error: '알 수 없는 요청: ' + action };
+    }
+  } catch (err) {
+    out = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+  return output(out, p.callback);
+}
+
+function doPost(e) {
+  var out;
+  var lock = LockService.getScriptLock();
+  try {
+    var body = {};
+    if (e && e.postData && e.postData.contents) body = JSON.parse(e.postData.contents);
+    else if (e && e.parameter && e.parameter.payload) body = JSON.parse(e.parameter.payload);
+
+    var action = body.action || 'createCheck';
+    lock.waitLock(20000);
+    try {
+      if (action === 'createCheck') out = createCheck(body);
+      else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
+      else out = { ok: false, error: '알 수 없는 요청: ' + action };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    out = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+  return output(out);
+}
+
+function output(obj, callback) {
+  var json = JSON.stringify(obj);
+  if (callback) {
+    return ContentService
+      .createTextOutput(callback + '(' + json + ');')
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService
+    .createTextOutput(json)
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ------------------------------------------------------------------ */
+/*  조회                                                              */
+/* ------------------------------------------------------------------ */
+
+function bootstrap(p) {
+  var sheet = sh(CONFIG.customers);
+  var map = headerMap(sheet);
+  var rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+  var customers = [];
+  for (var i = 0; i < rows.length; i++) {
+    var c = customerFromRow(rows[i], map);
+    if (c && c.code) customers.push(c);
+  }
+
+  var checks = recentChecks(Number(p.limit) || CONFIG.bootstrapChecks);
+
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    sheet: SpreadsheetApp.getActiveSpreadsheet().getName(),
+    counts: { customers: customers.length, checks: checks.length },
+    customers: customers,
+    checks: checks
+  };
+}
+
+function customerDetail(code) {
+  code = String(code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var sheet = sh(CONFIG.customers);
+  var map = headerMap(sheet);
+  var rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+  var customer = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][map['거래처코드']]).trim() === code) { customer = customerFromRow(rows[i], map); break; }
+  }
+  if (!customer) return { ok: false, error: '거래처를 찾을 수 없습니다: ' + code };
+
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    customer: customer,
+    checks: checksFor(code, CONFIG.customerChecks),
+    transactions: transactionsFor(code, CONFIG.customerTx)
+  };
+}
+
+function recentChecks(limit) {
+  var sheet = sh(CONFIG.checks);
+  var last = sheet.getLastRow();
+  if (last < 2) return [];
+  var n = Math.min(limit, last - 1);
+  var startRow = last - n + 1;
+  var map = headerMap(sheet);
+  var values = sheet.getRange(startRow, 1, n, sheet.getLastColumn()).getValues();
+  var out = [];
+  for (var i = values.length - 1; i >= 0; i--) out.push(checkFromRow(values[i], map));
+  return out;
+}
+
+function checksFor(code, limit) {
+  var sheet = sh(CONFIG.checks);
+  var last = sheet.getLastRow();
+  if (last < 2) return [];
+  var map = headerMap(sheet);
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var out = [];
+  for (var i = values.length - 1; i >= 0 && out.length < limit; i--) {
+    if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) out.push(checkFromRow(values[i], map));
+  }
+  return out;
+}
+
+function transactionsFor(code, limit) {
+  var sheet = sh(CONFIG.transactions);
+  var last = sheet.getLastRow();
+  if (last < 2) return [];
+  var map = headerMap(sheet);
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var out = [];
+  for (var i = values.length - 1; i >= 0 && out.length < limit; i--) {
+    if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) {
+      var r = values[i];
+      out.push({
+        date: fmtDate(r[map['일자']]),
+        type: String(r[map['구분']] || ''),
+        item: String(r[map['품목']] || ''),
+        spec: String(r[map['규격']] || ''),
+        qty: num(r[map['수량']]),
+        price: num(r[map['단가']]),
+        amount: num(r[map['금액']]),
+        memo: String(r[map['메모(검침 전~후)']] || '')
+      });
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/*  체크 저장                                                         */
+/* ------------------------------------------------------------------ */
+
+function createCheck(body) {
+  var code = String(body.code || '').trim();
+  var name = String(body.name || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var acct = sh(CONFIG.customers);
+  var acctMap = headerMap(acct);
+  var last = acct.getLastRow();
+  var rows = acct.getRange(2, 1, Math.max(last - 1, 1), acct.getLastColumn()).getValues();
+  var rowIndex = -1, customerRow = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][acctMap['거래처코드']]).trim() === code) { rowIndex = i + 2; customerRow = rows[i]; break; }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+  if (!name) name = String(customerRow[acctMap['거래처명']] || '');
+
+  var date = body.date ? new Date(body.date) : new Date();
+  if (isNaN(date.getTime())) date = new Date();
+  var dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))
+    ? String(body.date)
+    : fmtDate(date);
+  var weekday = weekdayKo(parseYmd(dateStr));
+  var meter = body.meter === '' || body.meter === null || body.meter === undefined ? '' : num(body.meter);
+  var vessel = String(body.vessel || '');
+  var level = body.level === '' || body.level === null || body.level === undefined ? '' : num(body.level);
+  var memo = String(body.memo || '');
+
+  // 직전 계량기 대비 사용량
+  var usage = '';
+  var prevMeter = num(customerRow[acctMap['최근계량기']]);
+  if (meter !== '' && prevMeter !== '' && prevMeter !== null) {
+    var diff = Math.round((Number(meter) - Number(prevMeter)) * 1000) / 1000;
+    if (!isNaN(diff) && Math.abs(diff) < 100000) usage = diff;
+  }
+
+  var check = sh(CONFIG.checks);
+  var cmap = headerMap(check);
+  var width = check.getLastColumn();
+  var record = new Array(width).fill('');
+  record[cmap['일자']] = dateStr;
+  record[cmap['요일']] = weekday;
+  record[cmap['거래처코드']] = code;
+  record[cmap['거래처명']] = name;
+  record[cmap['계량기']] = meter;
+  record[cmap['용기상태(○사용중·●사용전)']] = vessel;
+  record[cmap['원본 메모']] = [name, vessel, meter !== '' ? '[' + meter + ']' : '', memo].filter(String).join(' ').trim();
+  record[cmap['출처']] = '현장 체크 앱';
+  if (cmap['잔량(%)'] !== undefined) record[cmap['잔량(%)']] = level;
+  if (cmap['사용량'] !== undefined) record[cmap['사용량']] = usage;
+  check.appendRow(record);
+
+  // 거래처현황 갱신
+  acct.getRange(rowIndex, acctMap['최근체크일'] + 1).setValue(dateStr);
+  if (meter !== '') acct.getRange(rowIndex, acctMap['최근계량기'] + 1).setValue(meter);
+  if (vessel) acct.getRange(rowIndex, acctMap['용기상태(○사용중·●사용전)'] + 1).setValue(vessel);
+  if (level !== '' && acctMap['최근잔량'] !== undefined) acct.getRange(rowIndex, acctMap['최근잔량'] + 1).setValue(level);
+
+  var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], acctMap);
+
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    record: {
+      date: dateStr,
+      weekday: weekday,
+      code: code,
+      name: name,
+      meter: meter,
+      vessel: vessel,
+      level: level,
+      usage: usage,
+      memo: memo
+    },
+    customer: updated
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  도우미                                                            */
+/* ------------------------------------------------------------------ */
+
+function sh(name) {
+  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!s) throw new Error('시트를 찾을 수 없습니다: ' + name);
+  return s;
+}
+
+function headerMap(sheet) {
+  var width = Math.max(sheet.getLastColumn(), 1);
+  var head = sheet.getRange(1, 1, 1, width).getValues()[0];
+  var map = {};
+  for (var i = 0; i < head.length; i++) {
+    var key = String(head[i] || '').trim();
+    if (key) map[key] = i;
+  }
+  return map;
+}
+
+function customerFromRow(r, map) {
+  var code = String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim();
+  if (!code || code === '합계' || code === '총합계') return null;
+  var meter = num(r[map['최근계량기']]);
+  var reading = num(r[map['최근검침(V020)']]);
+  return {
+    code: code,
+    name: String(r[map['거래처명']] || ''),
+    phone: String(r[map['연락처']] || ''),
+    address: String(r[map['주소']] || ''),
+    lastCheck: fmtDate(r[map['최근체크일']]),
+    lastMeter: meter,
+    vessel: String(r[map['용기상태(○사용중·●사용전)']] || ''),
+    lastReadingDate: fmtDate(r[map['최근검침일(V020)']]),
+    lastReading: reading,
+    sales: num(r[map['누적매출']]),
+    collected: num(r[map['누적수금']]),
+    unpaid: num(r[map['미수금']]),
+    note: String(r[map['비고']] || ''),
+    contactNote: String(r[map['연락처표시']] || ''),
+    rawName: String(r[map['연락처 원본명']] || ''),
+    kind: String(r[map['구분']] || ''),
+    level: map['최근잔량'] !== undefined ? num(r[map['최근잔량']]) : ''
+  };
+}
+
+function checkFromRow(r, map) {
+  return {
+    date: fmtDate(r[map['일자']]),
+    weekday: String(r[map['요일']] || ''),
+    code: String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim(),
+    name: String(r[map['거래처명']] || ''),
+    meter: num(r[map['계량기']]),
+    vessel: String(r[map['용기상태(○사용중·●사용전)']] || ''),
+    memo: String(r[map['원본 메모']] || ''),
+    source: String(r[map['출처']] || ''),
+    level: map['잔량(%)'] !== undefined ? num(r[map['잔량(%)']]) : '',
+    usage: map['사용량'] !== undefined ? num(r[map['사용량']]) : ''
+  };
+}
+
+function num(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'number') return v;
+  var n = Number(String(v).replace(/,/g, '').replace(/\s/g, ''));
+  return isNaN(n) ? '' : n;
+}
+
+function fmtDate(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    if (isNaN(v.getTime())) return '';
+    var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+    return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  }
+  var s = String(v).trim();
+  var m = s.match(/^(\d{4})[-.\/]\s?(\d{1,2})[-.\/]\s?(\d{1,2})/);
+  if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+  return s;
+}
+
+function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
+
+function parseYmd(s) {
+  var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return new Date();
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function weekdayKo(d) {
+  return ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+}
+
+function nowIso() {
+  return Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Seoul', "yyyy-MM-dd'T'HH:mm:ss");
+}
+
+/** 설치 확인용 — 편집기에서 실행하면 시트 구조를 점검합니다. */
+function testSetup() {
+  var report = [];
+  [CONFIG.customers, CONFIG.checks, CONFIG.transactions].forEach(function (name) {
+    var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    report.push(name + ': ' + (s ? (s.getLastRow() - 1) + '행' : '없음'));
+  });
+  Logger.log(report.join('\n'));
+  return report.join('\n');
+}
