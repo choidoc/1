@@ -463,7 +463,7 @@ body.compact .doc-title { font-size: 19px; letter-spacing: 2px; }
   #fDatePrint { display: block !important; font-size: 9pt; font-weight: 700; }
 
   .sec { font-size: 9.2pt; margin: 2.4mm 0 1mm; }
-  .mini-note { display: block !important; font-size: 7pt; color: #333; margin-left: auto; }
+  .mini-note { display: none !important; }
 
   .t-fac { font-size: 7.4pt; }
   .t-fac th.lab { font-size: 7.4pt; background: #fff; padding: 0.4mm; }
