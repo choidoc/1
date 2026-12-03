@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="소비설비 안전점검표 작성 · 서명 · 인쇄 (서원가스)">
+<title>소비설비 안전점검표 · 서원가스</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b57d0'/%3E%3Cpath d='M16 6c3 5 6 6.6 6 10.4A6 6 0 0 1 10 16.4C10 12.6 13 11 16 6z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="inspection.css">
+</head>
+<body>
+
+<div class="err-bar" id="errBar" hidden></div>
+
+<!-- ── 화면 상단 도구 막대 (인쇄되지 않음) ───────────────────────── -->
+<header class="bar no-print">
+  <a class="bar-back" href="../index.html" aria-label="현장체크로 돌아가기">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+    <span>현장체크</span>
+  </a>
+  <div class="bar-title">
+    <b>소비설비 안전점검표</b>
+    <span id="barSub">새 점검표</span>
+  </div>
+  <div class="bar-actions">
+    <button class="btn primary" id="btnSave">저장</button>
+    <button class="btn" id="btnPrint">인쇄</button>
+    <button class="btn icon" id="btnMenu" aria-label="더보기" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="menu no-print" id="menu" hidden>
+  <button data-act="new">새 점검표</button>
+  <button data-act="png">PNG 이미지로 저장</button>
+  <button data-act="json">JSON 파일로 저장</button>
+  <button data-act="jsonload">JSON 파일 열기</button>
+  <button data-act="list">저장한 점검표 <span class="pill" id="menuCount">0</span></button>
+  <button data-act="connect">시트 연결 주소</button>
+</div>
+
+<!-- ── 거래처 찾기 (인쇄되지 않음) ──────────────────────────────── -->
+<section class="finder no-print" id="finder">
+  <div class="finder-row">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+    <input id="custSearch" type="search" placeholder="거래처 이름 · 주소로 찾기" autocomplete="off" enterkeyhint="search" aria-label="거래처 찾기">
+    <button id="custClear" class="mini-x" aria-label="지우기" hidden>×</button>
+  </div>
+  <div class="finder-list" id="custList" hidden></div>
+  <div class="finder-hint" id="finderHint">거래처를 고르면 소비자 상호·주소·전화번호가 채워집니다. (직접 적어도 됩니다)</div>
+</section>
+
+<main class="stage">
+<article class="paper" id="paper">
+
+  <div class="doc-head">
+    <div class="doc-line1">[별지 3의3] &lt;개정 2023.10.10.&gt;</div>
+    <div class="doc-line2">[액법 시행규칙 별지 제27호 서식]</div>
+    <h1 class="doc-title">소비설비 안전점검표</h1>
+    <div class="doc-date">
+      <span class="dl">점검연월일:</span>
+      <input id="fDate" class="date-input no-print" type="date" aria-label="점검연월일">
+      <span class="print-only" id="fDatePrint">년&nbsp;&nbsp;&nbsp;&nbsp;월&nbsp;&nbsp;&nbsp;&nbsp;일</span>
+    </div>
+  </div>
+
+  <h2 class="sec">1. 시설현황</h2>
+
+  <table class="t-fac">
+    <colgroup>
+      <col style="width:7%"><col style="width:8%"><col style="width:7%"><col style="width:7%">
+      <col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:7%">
+      <col style="width:7%"><col style="width:21%"><col style="width:7%"><col style="width:7%">
+    </colgroup>
+    <tbody>
+      <!-- 배관 -->
+      <tr>
+        <th class="lab" rowspan="1">배관</th>
+        <td class="lab2">강관</td>
+        <td class="v" data-l="강관 A"><input class="n" id="pSteelA" inputmode="numeric" autocomplete="off"><span class="u">A</span></td>
+        <td class="v" data-l="강관 m"><input class="n" id="pSteelM" inputmode="decimal" autocomplete="off"><span class="u">m</span></td>
+        <td class="lab2">동관</td>
+        <td class="v" data-l="동관 A"><input class="n" id="pCuA" inputmode="numeric" autocomplete="off"><span class="u">A</span></td>
+        <td class="v" data-l="동관 m"><input class="n" id="pCuM" inputmode="decimal" autocomplete="off"><span class="u">m</span></td>
+        <td class="lab2">호스</td>
+        <td class="v" data-l="호스 m"><input class="n" id="pHoseM" inputmode="decimal" autocomplete="off"><span class="u">m</span></td>
+        <td class="etc" data-l="그 밖의 사항"><span class="etc-l">그 밖의 사항(</span><input class="w" id="pEtcName" autocomplete="off"><span class="etc-l">)</span></td>
+        <td class="v" data-l="그 밖의 사항 A"><input class="n" id="pEtcA" inputmode="numeric" autocomplete="off"><span class="u">A</span></td>
+        <td class="v" data-l="그 밖의 사항 m"><input class="n" id="pEtcM" inputmode="decimal" autocomplete="off"><span class="u">m</span></td>
+      </tr>
+      <!-- 중간밸브 -->
+      <tr>
+        <th class="lab">중간밸브</th>
+        <td class="lab2">볼밸브</td>
+        <td class="v" data-l="볼밸브"><input class="n" id="vBall" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="lab2">퓨즈콕</td>
+        <td class="v" data-l="퓨즈콕"><input class="n" id="vFuse" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="lab2">호스콕</td>
+        <td class="v" data-l="호스콕"><input class="n" id="vHose" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="etc" colspan="4" data-l="그 밖의 사항"><span class="etc-l">그 밖의 사항(</span><input class="w" id="vEtcName" autocomplete="off"><span class="etc-l">)</span></td>
+        <td class="v" data-l="그 밖의 사항"><input class="n" id="vEtc" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+      </tr>
+      <!-- 그 밖의 사항 -->
+      <tr>
+        <th class="lab">그 밖의 사항</th>
+        <td class="wide-cell" colspan="11" data-l="그 밖의 사항"><input class="w full" id="facEtc" autocomplete="off"></td>
+      </tr>
+      <!-- 연소기 -->
+      <tr>
+        <th class="lab" rowspan="4">연소기</th>
+        <td class="lab2">레인지</td>
+        <td class="lab2" colspan="1">2구 레인지</td>
+        <td class="v" data-l="2구 레인지"><input class="n" id="r2" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="lab2">3구 레인지</td>
+        <td class="v" data-l="3구 레인지"><input class="n" id="r3" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="lab2">오븐레인지</td>
+        <td class="v" data-l="오븐레인지"><input class="n" id="rOven" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+        <td class="etc" colspan="2" data-l="그 밖의 사항"><span class="etc-l">그 밖의 사항(</span><input class="w" id="rEtcName" autocomplete="off"><span class="etc-l">)</span></td>
+        <td class="v" data-l="그 밖의 사항"><input class="n" id="rEtc" inputmode="numeric" autocomplete="off"><span class="u">개</span></td>
+      </tr>
+      <tr>
+        <td class="lab2">보일러</td>
+        <td class="lab2">형식</td>
+        <td class="sel" data-l="보일러 형식" colspan="2">
+          <select id="bType" aria-label="보일러 형식">
+            <option value="">–</option><option>FF</option><option>FE</option><option>CF</option>
+          </select>
+        </td>
+        <td class="lab2">위치</td>
+        <td class="sel" data-l="보일러 위치" colspan="2">
+          <select id="bPos" aria-label="보일러 위치">
+            <option value="">–</option><option>옥내</option><option>옥외</option><option>전용</option>
+          </select>
+        </td>
+        <td class="lab2">가스소비량</td>
+        <td class="v" data-l="보일러 가스소비량"><input class="n" id="bGas" inputmode="decimal" autocomplete="off"><span class="u">kg/h</span></td>
+        <td class="lab2">시공자</td>
+        <td class="v" data-l="보일러 시공자"><input class="w" id="bBy" autocomplete="off"></td>
+      </tr>
+      <tr>
+        <td class="lab2">온수기</td>
+        <td class="lab2">형식</td>
+        <td class="sel" data-l="온수기 형식" colspan="2">
+          <select id="hType" aria-label="온수기 형식">
+            <option value="">–</option><option>FF</option><option>FE</option><option>CF</option>
+          </select>
+        </td>
+        <td class="lab2">위치</td>
+        <td class="sel" data-l="온수기 위치" colspan="2">
+          <select id="hPos" aria-label="온수기 위치">
+            <option value="">–</option><option>옥내</option><option>옥외</option>
+          </select>
+        </td>
+        <td class="lab2">가스소비량</td>
+        <td class="v" data-l="온수기 가스소비량"><input class="n" id="hGas" inputmode="decimal" autocomplete="off"><span class="u">kg/h</span></td>
+        <td class="lab2">시공자</td>
+        <td class="v" data-l="온수기 시공자"><input class="w" id="hBy" autocomplete="off"></td>
+      </tr>
+      <tr>
+        <td class="lab2">그 밖의 사항</td>
+        <td class="wide-cell" colspan="10" data-l="연소기 그 밖의 사항"><input class="w full" id="bEtc" autocomplete="off"></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 class="sec sec-row">
+    <span>2. 점검결과</span>
+    <button class="mini no-print" id="allGood" type="button">전체 ‘적’ 채우기</button>
+    <span class="mini-note print-only">※ 해당 칸의 ‘적’ 또는 ‘부’에 표시</span>
+  </h2>
+
+  <table class="t-res" id="resTable">
+    <thead>
+      <tr><th class="c1" colspan="2">구분</th><th class="c3">점검내용</th><th class="c4">판정</th></tr>
+    </thead>
+    <tbody id="resBody"><!-- JS --></tbody>
+  </table>
+
+  <table class="t-note">
+    <tr>
+      <th class="note-lab">개선통지사항</th>
+      <td class="note-body">
+        <textarea id="improve" class="no-print" rows="3" placeholder="개선이 필요한 사항을 적어 주세요 (없으면 비워 둡니다)" aria-label="개선통지사항"></textarea>
+        <div class="print-only mirror" id="improvePrint"></div>
+        <p class="law">※ 압력조정기에서 중간밸브까지의 배관이 별표 20 제1호가목4)라)에 적합하게 강관·동관 또는 금속플렉시블호스로 설치되어 있지 않은 주택은 2030년 12월 31일까지 해당 배관으로 교체해야 합니다.</p>
+      </td>
+    </tr>
+    <tr>
+      <th class="note-lab">가스용품 교체<br>권장사항</th>
+      <td class="note-body">
+        <textarea id="replace" class="no-print" rows="2" placeholder="교체를 권하는 가스용품(호스·퓨즈콕·압력조정기 등)을 적어 주세요" aria-label="가스용품 교체 권장사항"></textarea>
+        <div class="print-only mirror" id="replacePrint"></div>
+      </td>
+    </tr>
+  </table>
+
+  <table class="t-sign">
+    <tr>
+      <th class="sig-side">가스<br>공급자</th>
+      <td class="sig-body">
+        <div class="sig-row"><span class="k">사업자명:</span><b class="biz" id="supBiz">서 원 가 스</b></div>
+        <div class="sig-row"><span class="k">주소:</span><span id="supAddr">강원 횡성군 서원면 서원서로 10</span></div>
+        <div class="sig-row"><span class="k">전화번호:</span><span id="supTel">010-3609-2220</span></div>
+        <div class="sig-row sig-last">
+          <span class="k">점검자명:</span><b id="supName">최 병 석</b>
+          <span class="sign-box" id="supBox">
+            <canvas id="padSupplier" aria-label="가스 공급자 서명"></canvas>
+            <span class="sign-hint">(서명 또는 인)</span>
+          </span>
+        </div>
+        <div class="pad-tools no-print">
+          <button type="button" data-pad="sup" data-act="clear">지우기</button>
+          <button type="button" data-pad="sup" data-act="save">내 서명 저장</button>
+          <button type="button" data-pad="sup" data-act="load">불러오기</button>
+        </div>
+      </td>
+      <th class="sig-side">소비자</th>
+      <td class="sig-body">
+        <div class="sig-row"><span class="k">상호:</span><input class="line" id="cusName" autocomplete="off" aria-label="소비자 상호"></div>
+        <div class="sig-row"><span class="k">주소:</span><input class="line" id="cusAddr" autocomplete="off" aria-label="소비자 주소"></div>
+        <div class="sig-row"><span class="k">전화번호:</span><input class="line" id="cusTel" inputmode="tel" autocomplete="off" aria-label="소비자 전화번호"></div>
+        <div class="sig-row sig-last">
+          <span class="k">성명:</span><input class="line name" id="cusPerson" autocomplete="off" aria-label="소비자 성명">
+          <span class="sign-box" id="cusBox">
+            <canvas id="padConsumer" aria-label="소비자 서명"></canvas>
+            <span class="sign-hint">(서명 또는 인)</span>
+          </span>
+        </div>
+        <div class="pad-tools no-print">
+          <button type="button" data-pad="cus" data-act="clear">지우기</button>
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  <p class="foot">※ 개선기한 내에 시설을 개선하지 않은 상태에서 가스사고가 발생하는 경우에는 보험혜택을 받을 수 없습니다.</p>
+  <p class="foot paper-size print-only">210mm×297mm[백상지 80g/㎡(재활용품)]</p>
+
+</article>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- 기록 보기 -->
+<div class="overlay" id="listOverlay" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>저장한 점검표</h2>
+      <button class="x" id="listClose" aria-label="닫기">×</button>
+    </div>
+    <div class="modal-tools">
+      <button class="btn small" id="btnSheetLoad">시트에서 불러오기</button>
+      <span class="muted" id="sheetState">—</span>
+    </div>
+    <div class="modal-body" id="listBody"></div>
+  </div>
+</div>
+
+<!-- 시트 연결 주소 -->
+<div class="overlay" id="connOverlay" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>시트 연결 주소</h2>
+      <button class="x" id="connClose" aria-label="닫기">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted">현장체크 앱에서 쓰는 Apps Script 웹 앱 주소(/exec)입니다. 여기에 저장하면 두 앱이 같은 주소를 씁니다.</p>
+      <input class="conn-input" id="connUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+      <div class="btn-row">
+        <button class="btn primary" id="connSave">저장</button>
+        <button class="btn ghost" id="connTest">연결 확인</button>
+      </div>
+      <p class="muted small" id="connResult"></p>
+    </div>
+  </div>
+</div>
+
+<pre class="selftest" id="selftestOut" hidden></pre>
+
+<script src="vendor/signature_pad.umd.min.js"></script>
+<script src="vendor/html2canvas.min.js"></script>
+<script src="inspection.js"></script>
+</body>
+</html>

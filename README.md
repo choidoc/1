@@ -14,6 +14,7 @@
 | `styles.css` | 화면 디자인 (모바일 우선, 큰 터치 영역) |
 | `app.js` | 앱 동작 (검색·필터·체크 입력·동기화·백업) |
 | `apps-script/Code.gs` | 구글 시트에 붙여넣는 백엔드 코드 |
+| `inspection/` | 소비설비 안전점검표([별지 3의3]) 작성·서명·인쇄 앱 (`/inspection/`) |
 | `sw.js` / `manifest.webmanifest` | 오프라인 캐시 · 홈 화면 추가 |
 | `icon-*.png`, `apple-touch-icon.png` | 앱 아이콘 |
 
@@ -100,3 +101,15 @@ GitHub 무료 계정은 **비공개 저장소로 Pages를 쓸 수 없습니다.*
 
 - `sw.js` 의 `VERSION` 값을 올리면 폰이 새 파일을 받습니다.
 - 시트 열 이름을 바꾸면 `Code.gs` 의 `CONFIG`/헤더 이름을 맞춰 주세요.
+
+## 소비설비 안전점검표 (`inspection/`)
+
+[액법 시행규칙 별지 제27호 서식] **[별지 3의3] 소비설비 안전점검표**(개정 2023.10.10.)를 그대로 옮긴 웹 앱입니다.
+
+- 주소: https://choidoc.github.io/1/inspection/ (앱 [설정] → **안전점검표 작성하기**)
+- 거래처를 고르면 소비자 상호·주소·전화번호가 자동으로 채워집니다(현장체크 앱과 같은 `localStorage` 사용).
+- 점검결과 13개 항목(가~파)을 **적/부**로 누르고, 위쪽 **전체 ‘적’ 채우기**로 한 번에 채울 수 있습니다.
+- 가스 공급자·소비자 서명을 손가락으로 그리고, 공급자 서명은 **내 서명 저장**으로 폰에 남겨 둘 수 있습니다.
+- **저장**하면 이 폰에 남고, 시트 주소가 연결되어 있으면 `안전점검표` 탭에도 한 줄씩 쌓입니다.
+- **인쇄**는 A4 한 장으로 종이 양식과 같은 배치로 나옵니다(PDF 저장은 인쇄 대화상자에서).
+- 서명 판은 [szimek/signature_pad](https://github.com/szimek/signature_pad) v5.1.8(MIT), PNG 저장은 [html2canvas](https://html2canvas.hertzen.com)(MIT)를 저장소 안(`inspection/vendor/`)에 함께 두어 인터넷이 없어도 동작합니다.

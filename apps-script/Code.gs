@@ -19,6 +19,10 @@
  *                  원본 메모, 출처, 잔량(%), 사용량
  *   최근거래내역 : 일자, 거래처코드, 거래처명, 구분, 품목, 규격, 수량, 단가, 금액,
  *                  메모(검침 전~후), 비고
+ *   안전점검표    : 점검일시, 거래처코드, 거래처명, 주소, 전화번호, 성명, 점검연월일,
+ *                  시설현황JSON, 점검결과JSON, 개선통지사항, 교체권장사항,
+ *                  공급자서명유무, 소비자서명유무, 비고
+ *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
 var VERSION = '1.0.0';
@@ -27,6 +31,7 @@ var CONFIG = {
   customers: '거래처현황',
   checks: '방문·체크기록',
   transactions: '최근거래내역',
+  inspections: '안전점검표',
   bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
   customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
   customerTx: 60          // 거래처 상세에 내려줄 거래 건수
@@ -52,6 +57,8 @@ function doGet(e) {
       out = bootstrap(p);
     } else if (action === 'customer') {
       out = customerDetail(p.code);
+    } else if (action === 'getInspections') {
+      out = getInspections(p.limit);
     } else {
       out = { ok: false, error: '알 수 없는 요청: ' + action };
     }
@@ -73,6 +80,7 @@ function doPost(e) {
     lock.waitLock(20000);
     try {
       if (action === 'createCheck') out = createCheck(body);
+      else if (action === 'saveInspection') out = saveInspection(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
     } finally {
@@ -280,6 +288,124 @@ function createCheck(body) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  안전점검표 ([별지 3의3] 소비설비 안전점검표)                      */
+/* ------------------------------------------------------------------ */
+
+var INSPECTION_HEADERS = [
+  '점검일시', '거래처코드', '거래처명', '주소', '전화번호', '성명', '점검연월일',
+  '시설현황JSON', '점검결과JSON', '개선통지사항', '교체권장사항',
+  '공급자서명유무', '소비자서명유무', '비고'
+];
+
+/** 안전점검표 탭을 찾고, 없으면 머리글까지 만들어 둔다. */
+function inspectionsSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(CONFIG.inspections);
+  if (!sheet) {
+    sheet = ss.insertSheet(CONFIG.inspections);
+    sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setValues([INSPECTION_HEADERS]);
+    sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setValues([INSPECTION_HEADERS]);
+  }
+  return sheet;
+}
+
+/** 웹 앱에서 저장한 점검표 목록 (최근 것부터) */
+function getInspections(limit) {
+  var sheet = inspectionsSheet();
+  var last = sheet.getLastRow();
+  if (last < 2) return { ok: true, version: VERSION, time: nowIso(), rows: [] };
+  var map = headerMap(sheet);
+  var n = Math.min(Number(limit) || 30, last - 1);
+  var start = last - n + 1;
+  var values = sheet.getRange(start, 1, n, sheet.getLastColumn()).getValues();
+  var rows = [];
+  for (var i = values.length - 1; i >= 0; i--) rows.push(inspectionFromRow(values[i], map));
+  return { ok: true, version: VERSION, time: nowIso(), count: rows.length, rows: rows };
+}
+
+/** 점검표 한 건 저장 — 같은 날 같은 거래처 점검이 있으면 그 줄을 갱신한다. */
+function saveInspection(body) {
+  var sheet = inspectionsSheet();
+  var map = headerMap(sheet);
+  var width = Math.max(sheet.getLastColumn(), INSPECTION_HEADERS.length);
+
+  var dateStr = fmtDate(body.inspectDate) || fmtDate(new Date());
+  var code = String(body.code || '').trim();
+  var name = String(body.name || '').trim();
+  if (!name && !code) throw new Error('거래처명이 없습니다.');
+
+  var stamp = String(body.savedAt || nowIso());
+  var facility = body.facility ? (typeof body.facility === 'string' ? body.facility : JSON.stringify(body.facility)) : '';
+  var results = body.results ? (typeof body.results === 'string' ? body.results : JSON.stringify(body.results)) : '';
+
+  var record = new Array(width).fill('');
+  record[map['점검일시']] = stamp;
+  record[map['거래처코드']] = code;
+  record[map['거래처명']] = name;
+  record[map['주소']] = String(body.address || '');
+  record[map['전화번호']] = String(body.phone || '');
+  record[map['성명']] = String(body.person || '');
+  record[map['점검연월일']] = dateStr;
+  record[map['시설현황JSON']] = facility;
+  record[map['점검결과JSON']] = results;
+  record[map['개선통지사항']] = String(body.improve || '');
+  record[map['교체권장사항']] = String(body.replace || '');
+  record[map['공급자서명유무']] = body.supplierSigned ? 'O' : '';
+  record[map['소비자서명유무']] = body.consumerSigned ? 'O' : '';
+  record[map['비고']] = String(body.memo || '');
+
+  var found = -1;
+  if (sheet.getLastRow() > 1) {
+    var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var r = rows[i];
+      var rDate = fmtDate(r[map['점검연월일']]);
+      var rCode = String(r[map['거래처코드']] || '').trim();
+      var rName = String(r[map['거래처명']] || '').trim();
+      var same = rDate === dateStr && ((code && rCode === code) || (!code && rName === name));
+      if (same) { found = i + 2; break; }
+    }
+  }
+
+  if (found > 0) sheet.getRange(found, 1, 1, width).setValues([record]);
+  else sheet.appendRow(record);
+
+  return {
+    ok: true, version: VERSION, time: nowIso(),
+    row: found > 0 ? found : sheet.getLastRow(),
+    updated: found > 0,
+    inspection: inspectionFromRow(record, map)
+  };
+}
+
+function inspectionFromRow(r, map) {
+  function json(v) {
+    if (!v) return {};
+    if (typeof v === 'object') return v;
+    try { return JSON.parse(String(v)); } catch (e) { return {}; }
+  }
+  return {
+    savedAt: String(r[map['점검일시']] || ''),
+    code: String(r[map['거래처코드']] || '').trim(),
+    name: String(r[map['거래처명']] || ''),
+    address: String(r[map['주소']] || ''),
+    phone: String(r[map['전화번호']] || ''),
+    person: String(r[map['성명']] || ''),
+    inspectDate: fmtDate(r[map['점검연월일']]),
+    facility: json(r[map['시설현황JSON']]),
+    results: json(r[map['점검결과JSON']]),
+    improve: String(r[map['개선통지사항']] || ''),
+    replace: String(r[map['교체권장사항']] || ''),
+    supplierSigned: String(r[map['공급자서명유무']] || '') !== '',
+    consumerSigned: String(r[map['소비자서명유무']] || '') !== '',
+    memo: String(r[map['비고']] || '')
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /*  도우미                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -380,7 +506,7 @@ function nowIso() {
 /** 설치 확인용 — 편집기에서 실행하면 시트 구조를 점검합니다. */
 function testSetup() {
   var report = [];
-  [CONFIG.customers, CONFIG.checks, CONFIG.transactions].forEach(function (name) {
+  [CONFIG.customers, CONFIG.checks, CONFIG.transactions, CONFIG.inspections].forEach(function (name) {
     var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
     report.push(name + ': ' + (s ? (s.getLastRow() - 1) + '행' : '없음'));
   });
