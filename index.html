@@ -73,12 +73,13 @@
   <!-- 기록 -->
   <main class="view" id="view-log">
     <div class="tab-head">
-      <h1 class="tab-title">체크 기록</h1>
+      <h1 class="tab-title">현장 기록</h1>
       <p class="tab-sub" id="logSub">최근에 남긴 현장 체크</p>
     </div>
     <div class="stat-row">
-      <div class="stat"><div class="k">오늘</div><div class="v"><span id="statToday">0</span><small>건</small></div></div>
+      <div class="stat"><div class="k">오늘 체크</div><div class="v"><span id="statToday">0</span><small>건</small></div></div>
       <div class="stat"><div class="k">이번 달</div><div class="v"><span id="statMonth">0</span><small>건</small></div></div>
+      <div class="stat"><div class="k">오늘 수금</div><div class="v"><span id="statCollect">0</span><small>원</small></div></div>
       <div class="stat"><div class="k">동기화 대기</div><div class="v"><span id="statPending">0</span><small>건</small></div></div>
     </div>
     <div id="logList"></div>
@@ -186,7 +187,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.0.0</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.2.0</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -310,6 +311,69 @@
   <div class="sheet-foot">
     <button class="btn" id="checkCancel">취소</button>
     <button class="btn primary" id="checkSave">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+      저장
+    </button>
+  </div>
+</section>
+
+<!-- 💰 수금 기록 시트 -->
+<section class="sheet" id="collectSheet" role="dialog" aria-modal="true" aria-labelledby="collectTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="collectTitle">수금 기록</h2>
+      <div class="s" id="collectSub"></div>
+    </div>
+    <button class="close-x" id="collectMic" aria-label="말로 입력" title="말로 입력">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8.5 21h7"/></svg>
+    </button>
+    <button class="close-x" id="collectClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <div class="block">
+      <div class="block-title">수금일</div>
+      <input class="input" id="collectDate" type="date">
+    </div>
+
+    <div class="block">
+      <div class="block-title">수금액 <span class="req">원</span><span class="right" id="collectUnpaid">미수금 —</span></div>
+      <input class="meter-input collect-amount" id="collectAmount" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
+      <div class="quick-chips" id="collectChips">
+        <button type="button" class="qchip full" id="collectFull" aria-pressed="false">미수금 전액</button>
+        <button type="button" class="qchip" data-amt="100000">10만</button>
+        <button type="button" class="qchip" data-amt="200000">20만</button>
+        <button type="button" class="qchip" data-amt="300000">30만</button>
+        <button type="button" class="qchip" data-amt="500000">50만</button>
+        <button type="button" class="qchip" data-amt="1000000">100만</button>
+      </div>
+      <div class="usage-row">
+        <span>수금 후 미수</span>
+        <span class="usage-badge" id="collectAfter">—</span>
+        <span class="muted" id="collectHint">금액을 입력하면 남는 미수금을 계산합니다</span>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">수금 방법</div>
+      <div class="pills methods" id="collectMethods">
+        <button type="button" class="pill" data-method="현금">현금</button>
+        <button type="button" class="pill" data-method="계좌이체">계좌이체</button>
+        <button type="button" class="pill" data-method="카드">카드</button>
+        <button type="button" class="pill" data-method="기타">기타</button>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">비고 <span class="right">선택</span></div>
+      <textarea class="memo" id="collectMemo" placeholder="예) 11월분, 잔금은 다음 주" rows="2"></textarea>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" id="collectCancel">취소</button>
+    <button class="btn primary" id="collectSave">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
       저장
     </button>

@@ -9,11 +9,12 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
 
   var state = {
     customers: [],
     checks: [],
+    collections: [],
     outbox: [],
     meta: { url: '', lastSync: '', sort: 'route', sample: false },
     tab: 'list',
@@ -23,7 +24,9 @@
     txCache: {},
     checkCode: null,
     check: null,
-    detailCode: null
+    detailCode: null,
+    collectCode: null,
+    collect: null
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -35,6 +38,7 @@
       var d = JSON.parse(raw);
       state.customers = d.customers || [];
       state.checks = d.checks || [];
+      state.collections = d.collections || [];
       state.outbox = d.outbox || [];
       state.meta = Object.assign(state.meta, d.meta || {});
       return true;
@@ -47,6 +51,7 @@
         v: 1,
         customers: state.customers,
         checks: state.checks.slice(0, 1200),
+        collections: state.collections.slice(0, 400),
         outbox: state.outbox,
         meta: state.meta
       }));
@@ -525,6 +530,121 @@
     }
   }
 
+  /* ------------------------------ 💰 수금 기록 ------------------------------ */
+
+  function amountNumber(v) {
+    return Number(String(v == null ? '' : v).replace(/[^0-9]/g, '')) || 0;
+  }
+
+  function setAmountInput(v) {
+    var n = amountNumber(v);
+    $('#collectAmount').value = n ? n.toLocaleString('ko-KR') : '';
+    syncCollectUI();
+  }
+
+  function collectAmountValue() {
+    return amountNumber($('#collectAmount').value);
+  }
+
+  function openCollect(code, plan) {
+    var c = findCustomer(code);
+    if (!c) return;
+    state.collectCode = String(code);
+    state.collect = {
+      date: (plan && plan.date) || todayISO(),
+      method: (plan && plan.method) || '현금',
+      memo: (plan && plan.memo) || ''
+    };
+    $('#collectTitle').textContent = '수금 기록';
+    $('#collectSub').textContent = c.name + (c.contactNote ? ' · ' + c.contactNote : '');
+    $('#collectDate').value = state.collect.date;
+    $('#collectAmount').value = plan && plan.amount ? Number(plan.amount).toLocaleString('ko-KR') : '';
+    $('#collectMemo').value = state.collect.memo || '';
+    syncCollectUI();
+    openSheet('#collectSheet');
+  }
+
+  function syncCollectUI() {
+    var c = findCustomer(state.collectCode);
+    var unpaid = c ? Number(c.unpaid || 0) : 0;
+    var amt = collectAmountValue();
+    $('#collectUnpaid').textContent = unpaid > 0 ? '미수금 ' + fmtNum(unpaid) + '원' : '미수금 없음';
+    var after = unpaid - amt;
+    var badge = $('#collectAfter');
+    badge.textContent = amt ? (after > 0 ? fmtNum(after) + '원' : after === 0 ? '0원' : '초과 ' + fmtNum(-after) + '원') : '—';
+    badge.className = 'usage-badge' + (amt ? (after < 0 ? ' down' : ' up') : '');
+    $('#collectHint').textContent = unpaid > 0
+      ? (amt ? '미수금 ' + fmtNum(unpaid) + '원에서 ' + fmtNum(amt) + '원을 받습니다' : '‘미수금 전액’을 누르면 ' + fmtNum(unpaid) + '원이 채워집니다')
+      : (amt ? '미수금이 없는 곳입니다 · 선수금으로 남습니다' : '이 거래처는 미수금이 없습니다');
+    $$('#collectMethods .pill').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(!!state.collect && b.getAttribute('data-method') === state.collect.method));
+    });
+    $$('#collectChips .qchip[data-amt]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(amt > 0 && Number(b.getAttribute('data-amt')) === amt));
+    });
+    var full = $('#collectFull');
+    if (full) full.setAttribute('aria-pressed', String(unpaid > 0 && amt === unpaid));
+  }
+
+  function saveCollect() {
+    if (voice.listening) stopVoice();
+    var c = findCustomer(state.collectCode);
+    if (!c) return;
+    var amount = collectAmountValue();
+    if (!amount) { toast('수금액을 입력해 주세요', 'warn'); $('#collectAmount').focus(); return; }
+    var date = $('#collectDate').value || todayISO();
+    var method = (state.collect && state.collect.method) || '기타';
+    var memo = $('#collectMemo').value.trim();
+
+    var rec = {
+      id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
+      createdAt: new Date().toISOString(),
+      date: date, code: String(c.code), name: c.name,
+      amount: amount, method: method, memo: memo
+    };
+
+    // 1) 폰에 먼저 반영 — 누적수금을 늘리고 미수금을 줄인다 (시트의 =누적매출-누적수금 과 같은 계산)
+    var sales = Number(c.sales || 0);
+    c.collected = Number(c.collected || 0) + amount;
+    c.unpaid = sales > 0 ? (sales - c.collected) : (Number(c.unpaid || 0) - amount);
+    state.collections.unshift(rec);
+    addTxLocal(c.code, {
+      date: date, type: '수금', item: '수금', spec: '', qty: '', price: '',
+      amount: amount, memo: [method, memo].filter(String).join(' · ')
+    });
+
+    // 2) 아웃박스 → Apps Script saveCollection
+    state.outbox.push({
+      id: 'o' + Date.now() + Math.random().toString(36).slice(2, 7),
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      payload: { action: 'saveCollection', code: String(c.code), name: c.name, date: date, amount: amount, method: method, memo: memo }
+    });
+    save();
+
+    closeSheet('#collectSheet');
+    renderChips(); renderList(); renderLog(); renderSettings();
+    if (state.detailCode && String(state.detailCode) === String(c.code) && $('#detailSheet').classList.contains('open')) {
+      renderDetail(findCustomer(c.code), null);
+    }
+
+    var afterText = Number(c.unpaid) > 0 ? '미수 ' + fmtNum(c.unpaid) + '원 남음' : '미수금 없음';
+    if (!state.meta.url) {
+      toast(fmtNum(amount) + '원 수금 · ' + afterText + ' (폰에만 저장)', 'warn');
+    } else {
+      toast(fmtNum(amount) + '원 수금 · ' + afterText, 'ok');
+      flushOutbox();
+    }
+  }
+
+  function addTxLocal(code, tx) {
+    var key = String(code);
+    var list = state.txCache[key];
+    if (!list) list = state.txCache[key] = [];
+    list.unshift(tx);
+    try { sessionStorage.setItem('swgas.tx.' + key, JSON.stringify(list)); } catch (e) {}
+  }
+
   /* ------------------------------ 상세 ------------------------------ */
 
   function openDetail(code) {
@@ -561,6 +681,18 @@
       if (tx) state.txCache[c.code] = tx;
     }
 
+    // 이 폰에서 방금 남긴 수금 건을 시트 내역과 합쳐 최근 순으로
+    var localTx = state.collections.filter(function (x) { return String(x.code) === String(c.code); })
+      .map(function (x) {
+        return {
+          date: x.date, type: '수금', item: '수금', spec: '', amount: x.amount,
+          memo: [x.method, x.memo].filter(String).join(' · '), local: true
+        };
+      });
+    var txAll = (tx || []).concat(localTx).sort(function (a, b) {
+      return String(b.date).localeCompare(String(a.date));
+    });
+
     $('#detailTitle').textContent = c.name;
     $('#detailSub').textContent = (c.contactNote ? c.contactNote + ' · ' : '') + (c.address || '주소 없음');
 
@@ -581,8 +713,10 @@
         esc(c.phone ? c.phone.split(' / ')[0] : '연락처 없음') + '</a>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://map.naver.com/p/search/' + encodeURIComponent(c.name + ' ' + (c.address || '')) + '">네이버지도</a>' +
       '</div>';
-    html += '<a class="btn primary inspection-btn" href="inspection/?code=' + encodeURIComponent(c.code) + '">' +
-      '📋 안전점검표 작성</a>';
+    html += '<div class="detail-pair">' +
+      '<a class="btn primary" href="inspection/?code=' + encodeURIComponent(c.code) + '">📋 안전점검표 작성</a>' +
+      '<button class="btn collect" id="detailCollect" type="button">💰 수금 기록</button>' +
+      '</div>';
 
     html += '<div class="money">' +
       moneyCell('누적 매출', c.sales) +
@@ -614,13 +748,13 @@
 
     // 최근 거래
     html += '<div class="block"><div class="block-title">최근 거래 내역 <span class="right">V020 장부</span></div>';
-    if (!tx) {
+    if (!tx && !localTx.length) {
       html += '<div class="loading-line">' + (state.meta.url ? '불러오는 중…' : '시트를 연결하면 거래 내역이 보입니다') + '</div>';
-    } else if (!tx.length) {
+    } else if (!txAll.length) {
       html += '<div class="loading-line">거래 내역이 없습니다</div>';
     } else {
       html += '<ul class="hist tx-row">';
-      tx.slice(0, 12).forEach(function (t) {
+      txAll.slice(0, 12).forEach(function (t) {
         var amt = Number(t.amount || 0);
         html += '<li><span class="d">' + esc(fmtDateShort(t.date)) + '</span>' +
           '<span class="b"><div class="main">' + esc(t.item || '-') + (t.spec ? ' ' + esc(t.spec) : '') + '</div>' +
@@ -643,6 +777,8 @@
     html += '</div></div>';
 
     $('#detailBody').innerHTML = html;
+    var dcol = $('#detailCollect');
+    if (dcol) dcol.onclick = function () { openCollect(c.code); };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     $('#detailTel').onclick = function () {
       if (!c.phone) return toast('연락처가 없습니다', 'warn');
@@ -667,6 +803,9 @@
     var thisMonth = today.slice(0, 7);
     $('#statToday').textContent = state.checks.filter(function (c) { return c.date === today; }).length;
     $('#statMonth').textContent = state.checks.filter(function (c) { return String(c.date).slice(0, 7) === thisMonth; }).length;
+    var collectedToday = state.collections.filter(function (x) { return x.date === today; })
+      .reduce(function (s, x) { return s + Number(x.amount || 0); }, 0);
+    $('#statCollect').textContent = fmtMoney(collectedToday);
     var pending = state.outbox.filter(function (o) { return o.status === 'pending'; }).length;
     $('#statPending').textContent = pending;
     var bubble = $('#navBubble');
@@ -679,10 +818,30 @@
       html += '<div class="day-group"><div class="day-label"><span>시트로 올릴 기록</span><span class="line"></span></div>';
       state.outbox.filter(function (o) { return o.status === 'pending'; }).slice().reverse().forEach(function (o) {
         var p = o.payload || {};
-        html += '<div class="log-item"><div class="log-dot">↑</div><div class="log-body">' +
+        var isCol = p.action === 'saveCollection';
+        var line = esc(p.date || '') + (isCol
+          ? ' · 수금 ' + fmtNum(p.amount) + '원' + (p.method ? ' · ' + esc(p.method) : '')
+          : (p.vessel ? ' · ' + esc(p.vessel) : '') + (p.meter ? ' · ' + fmtNum(p.meter) : ''));
+        html += '<div class="log-item"><div class="log-dot' + (isCol ? ' money' : '') + '">' + (isCol ? '₩' : '↑') + '</div><div class="log-body">' +
           '<div class="log-name">' + esc(p.name || '') + '</div>' +
-          '<div class="log-line">' + esc(p.date || '') + (p.vessel ? ' · ' + esc(p.vessel) : '') + (p.meter ? ' · ' + fmtNum(p.meter) : '') + '</div>' +
+          '<div class="log-line">' + line + '</div>' +
           '</div><span class="state-tag">대기</span></div>';
+      });
+      html += '</div>';
+    }
+
+    var cols = state.collections.slice(0, 30);
+    if (cols.length) {
+      html += '<div class="day-group"><div class="day-label"><span>수금 기록</span><span class="line"></span><span>' + cols.length + '건</span></div>';
+      cols.forEach(function (x) {
+        html += '<div class="log-item" data-code="' + esc(x.code) + '">' +
+          '<div class="log-dot money">₩</div>' +
+          '<div class="log-body">' +
+            '<div class="log-name">' + esc(x.name || '') + '</div>' +
+            '<div class="log-line">' + esc(fmtDateShort(x.date)) + ' · ' + esc(x.method || '기타') + (x.memo ? ' · ' + esc(x.memo) : '') + '</div>' +
+          '</div>' +
+          '<span class="amt-tag">' + fmtNum(x.amount) + '원</span>' +
+        '</div>';
       });
       html += '</div>';
     }
@@ -726,7 +885,7 @@
     });
 
     $('#logList').innerHTML = html;
-    $('#logSub').textContent = '폰에 저장된 체크 ' + state.checks.length + '건 · 최근 순';
+    $('#logSub').textContent = '체크 ' + state.checks.length + '건 · 수금 ' + state.collections.length + '건 · 최근 순';
   }
 
   /* ------------------------------ 설정 ------------------------------ */
@@ -901,7 +1060,7 @@
   function exportJSON() {
     var payload = {
       app: '서원가스 현장체크', version: VERSION, exportedAt: new Date().toISOString(),
-      customers: state.customers, checks: state.checks, outbox: state.outbox
+      customers: state.customers, checks: state.checks, collections: state.collections, outbox: state.outbox
     };
     download('서원가스_현장체크_백업_' + todayISO() + '.json', JSON.stringify(payload, null, 1));
     toast('JSON 파일로 내보냈습니다', 'ok');
@@ -916,6 +1075,7 @@
         if (!customers) throw new Error('거래처 목록을 찾을 수 없습니다');
         state.customers = customers.map(normalizeCustomer);
         if (Array.isArray(d.checks)) state.checks = d.checks.map(normalizeCheck);
+        if (Array.isArray(d.collections)) state.collections = d.collections;
         state.meta.sample = false;
         save();
         renderChips(); renderList(); renderLog(); renderSettings();
@@ -1069,7 +1229,7 @@
     $('#scrim').classList.add('open');
     $(sel).classList.add('open');
     document.body.style.overflow = 'hidden';
-    if (sel === '#checkSheet') placeVoicePanel();
+    if (sel === '#checkSheet' || sel === '#collectSheet') placeVoicePanel();
     var el = $(sel).querySelector('button, a, input');
     if (el) setTimeout(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }, 200);
   }
@@ -1080,7 +1240,7 @@
       $('#scrim').classList.remove('open');
       document.body.style.overflow = '';
     }
-    if (sel === '#checkSheet') placeVoicePanel();
+    if (sel === '#checkSheet' || sel === '#collectSheet') placeVoicePanel();
   }
 
   function closeAllSheets() {
@@ -1300,6 +1460,162 @@
     return plan;
   }
 
+  /* ── 💰 수금 말 알아듣기 ──────────────────────────────────────── */
+
+  /** "50만 원" "150만원" "24,090원" "이십사만 원" "삼십만" → 숫자(원) */
+  function parseKrw(raw) {
+    var t = normalizeSpeech(raw);
+    var total = 0, hit = false;
+    // 고유수사 + 만/천 (이십사만, 삼십만, 오천)
+    t = t.replace(/([영공일이삼사오육칠팔구십백]+)\s*(만|천)\s*(원)?/g, function (m, num, unit) {
+      var v = koNumeral(num);
+      if (v === null) return m;
+      total += v * (unit === '만' ? 10000 : 1000);
+      hit = true;
+      return ' ';
+    });
+    // 숫자 + 만/천 (50만 원, 150만원, 3천원)
+    t = t.replace(/(\d[\d,]*)\s*(만|천)\s*(원)?/g, function (m, num, unit) {
+      total += Number(String(num).replace(/,/g, '')) * (unit === '만' ? 10000 : 1000);
+      hit = true;
+      return ' ';
+    });
+    // 남은 숫자 (24,090원 / 24090)
+    var m2 = t.match(/(\d[\d,]{3,})\s*(원)?/);
+    if (m2) { total += Number(m2[1].replace(/,/g, '')); hit = true; }
+    else {
+      var m3 = t.match(/(\d{1,3})\s*원/);
+      if (m3) { total += Number(m3[1]); hit = true; }
+    }
+    return hit && total > 0 ? total : 0;
+  }
+
+  /** "오늘" "어제" "12월 2일" "3일" → 2026-12-03 */
+  function parseVoiceDate(t) {
+    var now = new Date(); now.setHours(0, 0, 0, 0);
+    function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function shift(n, label) { return { date: iso(new Date(now.getTime() - n * 86400000)), label: label }; }
+    if (/그저께|그제|그끄제/.test(t)) return shift(2, '그제');
+    if (/어제|어저께/.test(t)) return shift(1, '어제');
+    if (/오늘|금일/.test(t)) return { date: iso(now), label: '오늘' };
+
+    var mo = 0, dy = 0;
+    var m = t.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
+    if (m) { mo = Number(m[1]); dy = Number(m[2]); }
+    else {
+      var m2 = t.match(/(?:^|\s)(\d{1,2})\s*[\/\.]\s*(\d{1,2})(?=\s|$)/);
+      if (m2) { mo = Number(m2[1]); dy = Number(m2[2]); }
+      else {
+        var m3 = t.match(/(\d{1,2})\s*일/);
+        if (m3) { mo = now.getMonth() + 1; dy = Number(m3[1]); }
+      }
+    }
+    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+      var y = now.getFullYear();
+      var cand = new Date(y, mo - 1, dy);
+      if (cand.getTime() - now.getTime() > 30 * 86400000) cand = new Date(y - 1, mo - 1, dy);
+      return { date: iso(cand), label: mo + '월 ' + dy + '일' };
+    }
+    return { date: iso(now), label: '오늘' };
+  }
+
+  /**
+   * 말한 문장 → 수금 기록
+   * 예: "복지골식당 오늘 50만 원 계좌이체 수금" / "원명욱 12월 2일 24090원 현금 입금"
+   */
+  function parseVoiceCollection(rawText, customers) {
+    var t = normalizeSpeech(rawText);
+    var plan = {
+      mode: false, text: String(rawText || ''), customer: null, customerTies: [],
+      date: '', dateLabel: '', amount: 0, method: '', memo: ''
+    };
+    if (!t) return plan;
+
+    var strong = /수금|입금|받았|받아|수령|정산|거뒀|거둠/.test(t);
+    var methodWord = /계좌|이체|송금|통장|현금|카드/.test(t);
+    var moneyWord = /(\d|만|천|백)\s*원/.test(t);
+    var checkWord = /계량기|용기|사용중|사용전|잔량|교체|빈통/.test(t);
+    var amount = parseKrw(t);
+
+    var isCollect = strong || (amount > 0 && (methodWord || moneyWord));
+    if (!isCollect) return plan;
+    if (checkWord && !strong) return plan;   // 계량기·용기 이야기는 체크 기록으로
+
+    plan.mode = true;
+    plan.amount = amount;
+    var dm = parseVoiceDate(t);
+    plan.date = dm.date;
+    plan.dateLabel = dm.label;
+
+    if (/계좌|이체|송금|통장|뱅킹|온라인/.test(t)) plan.method = '계좌이체';
+    else if (/현금/.test(t)) plan.method = '현금';
+    else if (/카드/.test(t)) plan.method = '카드';
+
+    var mm = t.match(/메모\s*(?:는|에|좀|:)?\s*(.+)$/);
+    if (mm) plan.memo = mm[1].replace(/^[\s,.:]+/, '').replace(/\s*(?:입니다|이에요|예요|이요)$/, '').trim();
+
+    var cm = matchCustomer(t, customers);
+    plan.customer = cm.best;
+    plan.customerTies = cm.ties;
+    return plan;
+  }
+
+  function planTagsCol(plan) {
+    var tags = [{ t: '💰 수금 기록', k: '' }];
+    if (plan.customer) tags.push({ t: '거래처 ' + plan.customer.name, k: '' });
+    else if (plan.customerTies && plan.customerTies.length) {
+      tags.push({ t: '거래처 확인 필요: ' + plan.customerTies.slice(0, 3).map(function (c) { return c.name; }).join(' / '), k: 'warn' });
+    } else tags.push({ t: '거래처를 찾지 못했습니다', k: 'warn' });
+    if (plan.date) tags.push({ t: '수금일 ' + plan.date, k: '' });
+    if (plan.amount) tags.push({ t: '수금액 ' + fmtNum(plan.amount) + '원', k: '' });
+    else tags.push({ t: '금액을 말해 주세요 (예: 50만 원)', k: 'warn' });
+    if (plan.method) tags.push({ t: plan.method, k: '' });
+    if (plan.memo) tags.push({ t: '메모: ' + plan.memo, k: '' });
+    return tags;
+  }
+
+  function applyCollectionPlan(plan) {
+    if (!plan || !plan.customer) return 0;
+    var open = $('#collectSheet').classList.contains('open');
+    var same = String(state.collectCode) === String(plan.customer.code);
+    if (!open || !same) {
+      openCollect(plan.customer.code, plan);
+      placeVoicePanel();
+      return 1;
+    }
+    if (plan.date) { $('#collectDate').value = plan.date; state.collect.date = plan.date; }
+    if (plan.amount) $('#collectAmount').value = Number(plan.amount).toLocaleString('ko-KR');
+    if (plan.method) state.collect.method = plan.method;
+    if (plan.memo) $('#collectMemo').value = plan.memo;
+    syncCollectUI();
+    return 1;
+  }
+
+  function renderVoiceLogCol(plan) {
+    var box = $('#voiceLog');
+    if (!box) return;
+    box.innerHTML = planTagsCol(plan).map(function (x) {
+      return '<span class="tag ' + (x.k || '') + '">' + esc(x.t) + '</span>';
+    }).join('');
+  }
+
+  /** 말한 문장을 수금/체크 중 어느 쪽으로 처리할지 정한다 */
+  function routeVoice(text) {
+    voice.colPlan = null;
+    var col = parseVoiceCollection(text, state.customers);
+    if (col.mode) {
+      voice.colPlan = col;
+      applyCollectionPlan(col);
+      renderVoiceLogCol(col);
+      return 'collect';
+    }
+    var plan = parseVoiceCheck(text, state.customers);
+    voice.plan = plan;
+    applyCheckPlan(plan);
+    renderVoiceLog(plan);
+    return 'check';
+  }
+
   /* ── 채운 값 미리보기 태그 ── */
   function vesselTag(side, label) {
     if (!side) return '';
@@ -1360,14 +1676,14 @@
 
   /* ── 음성 인식 세션 ───────────────────────────────────────────── */
   var voice = {
-    rec: null, listening: false, supported: false, finalText: '', plan: null,
+    rec: null, listening: false, supported: false, finalText: '', plan: null, colPlan: null,
     baseSet: false, baseMemo: '', restarts: 0
   };
 
   function voiceCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
 
   function setMicState(on) {
-    ['btnMic', 'checkMic'].forEach(function (id) {
+    ['btnMic', 'checkMic', 'collectMic'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -1378,7 +1694,7 @@
   function placeVoicePanel() {
     var p = $('#voicePanel');
     if (!p) return;
-    var sheet = $('#checkSheet');
+    var sheet = $('#collectSheet').classList.contains('open') ? $('#collectSheet') : $('#checkSheet');
     if (sheet.classList.contains('open')) {
       p.classList.add('inline');
       var body = sheet.querySelector('.sheet-body');
@@ -1428,6 +1744,7 @@
     if (voice.listening) return;
     voice.finalText = '';
     voice.plan = null;
+    voice.colPlan = null;
     voice.restarts = 0;
     voice.baseSet = true;
     voice.baseMemo = $('#memoInput').value.trim();
@@ -1438,7 +1755,7 @@
     $('#vdot').classList.remove('idle');
     $('#voiceTitle').textContent = '듣고 있습니다';
     $('#voiceHint').textContent = '다시 누르면 멈춥니다';
-    $('#voiceTip').textContent = '예: “서원초등학교 계량기 18667 왼쪽 두 개 사용 중 오른쪽 두 개 사용 전”';
+    $('#voiceTip').textContent = '예: “서원초등학교 계량기 18667 왼쪽 두 개 사용 중” · “복지골식당 오늘 50만 원 계좌이체 수금”';
     $('#voiceStop').hidden = false;
     $('#voiceAgain').hidden = true;
     $('#voiceOk').hidden = true;
@@ -1460,12 +1777,7 @@
       if (heard) {
         $('#voiceLive').innerHTML = '<span class="said">' + esc(heard.slice(-140)) + '</span>';
       }
-      if (voice.finalText) {
-        var plan = parseVoiceCheck(voice.finalText, state.customers);
-        voice.plan = plan;
-        applyCheckPlan(plan);
-        renderVoiceLog(plan);
-      }
+      if (voice.finalText) routeVoice(voice.finalText);
     };
 
     rec.onerror = function (ev) {
@@ -1520,16 +1832,16 @@
     voiceIdleUI();
     $('#voiceLive').style.color = '';
     if (voice.finalText) {
-      var plan = parseVoiceCheck(voice.finalText, state.customers);
-      voice.plan = plan;
-      renderVoiceLog(plan);
-      var n = planTags(plan).length;
+      var kind = routeVoice(voice.finalText);
+      var n = kind === 'collect' ? planTagsCol(voice.colPlan || {}).length : planTags(voice.plan || {}).length;
       $('#voiceLive').innerHTML = '<span class="said">들은 말: ' + esc(voice.finalText.slice(-140)) + '</span>';
       $('#voiceHint').textContent = n ? n + '개 항목 채움' : '채운 항목 없음';
-      $('#voiceTip').textContent = $('#checkSheet').classList.contains('open')
-        ? '저장을 누르면 이 내용으로 기록됩니다. 틀린 칸은 직접 고치세요.'
-        : '거래처를 찾지 못했습니다면 이름을 또렷하게 다시 말해 주세요.';
-      if (n && !$('#checkSheet').classList.contains('open')) toast('말로 채웠습니다 · 저장을 누르세요', 'ok');
+      $('#voiceTip').textContent = kind === 'collect'
+        ? '거래처·날짜·금액을 확인하고 저장을 누르세요.'
+        : ($('#checkSheet').classList.contains('open')
+          ? '저장을 누르면 이 내용으로 기록됩니다. 틀린 칸은 직접 고치세요.'
+          : '거래처를 찾지 못했습니다면 이름을 또렷하게 다시 말해 주세요.');
+      if (n) toast(kind === 'collect' ? '수금 기록을 채웠습니다 · 확인 후 저장' : '말로 채웠습니다 · 저장을 누르세요', 'ok');
     } else {
       $('#voiceLive').textContent = '들은 말이 없습니다.';
       $('#voiceLog').innerHTML = '<span class="none">마이크 가까이에서 또렷하게 말씀해 주세요.</span>';
@@ -1557,9 +1869,11 @@
     btn.addEventListener('click', function () {
       if (voice.listening) stopVoice(); else startVoice();
     });
-    var cmic = $('#checkMic');
-    if (cmic) cmic.addEventListener('click', function () {
-      if (voice.listening) stopVoice(); else startVoice();
+    ['checkMic', 'collectMic'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function () {
+        if (voice.listening) stopVoice(); else startVoice();
+      });
     });
     $('#voiceStop').addEventListener('click', stopVoice);
     $('#voiceClose').addEventListener('click', closeVoice);
@@ -1664,6 +1978,38 @@
     $('#checkCancel').addEventListener('click', function () { closeSheet('#checkSheet'); });
     $('#checkSave').addEventListener('click', saveCheck);
     $('#scrim').addEventListener('click', closeAllSheets);
+
+    // 수금 시트
+    $('#collectClose').addEventListener('click', function () { closeSheet('#collectSheet'); });
+    $('#collectCancel').addEventListener('click', function () { closeSheet('#collectSheet'); });
+    $('#collectSave').addEventListener('click', saveCollect);
+    $('#collectDate').addEventListener('change', function () {
+      if (state.collect) state.collect.date = this.value || todayISO();
+    });
+    $('#collectAmount').addEventListener('input', function () {
+      var n = amountNumber(this.value);
+      this.value = n ? n.toLocaleString('ko-KR') : '';
+      try { this.setSelectionRange(this.value.length, this.value.length); } catch (e) {}
+      syncCollectUI();
+    });
+    $('#collectFull').addEventListener('click', function () {
+      var c = findCustomer(state.collectCode);
+      var unpaid = c ? Math.max(0, Number(c.unpaid || 0)) : 0;
+      if (!unpaid) { toast('미수금이 없습니다', 'warn'); return; }
+      setAmountInput(unpaid);
+    });
+    $('#collectChips').addEventListener('click', function (e) {
+      var b = e.target.closest('.qchip[data-amt]');
+      if (!b) return;
+      var amt = Number(b.getAttribute('data-amt'));
+      setAmountInput(collectAmountValue() === amt ? 0 : amt);
+    });
+    $('#collectMethods').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-method]');
+      if (!b) return;
+      state.collect.method = b.getAttribute('data-method');
+      syncCollectUI();
+    });
 
     $('#meterInput').addEventListener('input', updateUsage);
 
@@ -1870,5 +2216,9 @@
 
   // 디버그용 (콘솔에서만 사용)
   window.__swgas = { state: state, sync: sync, render: function () { renderChips(); renderList(); renderLog(); renderSettings(); } };
-  window.__swgasVoice = { parseVoiceCheck: parseVoiceCheck, applyCheckPlan: applyCheckPlan, planTags: planTags, voice: voice };
+  window.__swgasVoice = {
+    parseVoiceCheck: parseVoiceCheck, applyCheckPlan: applyCheckPlan, planTags: planTags,
+    parseVoiceCollection: parseVoiceCollection, applyCollectionPlan: applyCollectionPlan,
+    planTagsCol: planTagsCol, routeVoice: routeVoice, voice: voice
+  };
 })();

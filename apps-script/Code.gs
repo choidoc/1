@@ -19,13 +19,14 @@
  *                  원본 메모, 출처, 잔량(%), 사용량
  *   최근거래내역 : 일자, 거래처코드, 거래처명, 구분, 품목, 규격, 수량, 단가, 금액,
  *                  메모(검침 전~후), 비고
+ *                  (수금 저장은 구분·품목 = '수금', 금액, 메모에 수금방법을 적는다)
  *   안전점검표    : 점검일시, 거래처코드, 거래처명, 주소, 전화번호, 성명, 점검연월일,
  *                  시설현황JSON, 점검결과JSON, 개선통지사항, 교체권장사항,
  *                  공급자서명유무, 소비자서명유무, 비고
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.0.0';
+var VERSION = '1.1.0';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -80,6 +81,7 @@ function doPost(e) {
     lock.waitLock(20000);
     try {
       if (action === 'createCheck') out = createCheck(body);
+      else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
       else if (action === 'saveInspection') out = saveInspection(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
@@ -283,6 +285,87 @@ function createCheck(body) {
       usage: usage,
       memo: memo
     },
+    customer: updated
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  수금·정산 저장                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 수금 한 건 저장
+ * body = { code, name, date, amount, method, memo }
+ * - 거래처현황의 누적수금에 금액을 더한다 (미수금은 =누적매출-누적수금 수식이면 자동 차감)
+ * - 최근거래내역에 기존 수금 줄과 같은 모양으로 1행 남긴다
+ */
+function saveCollection(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+  var amount = num(body.amount);
+  if (amount === '' || !(Number(amount) > 0)) throw new Error('수금액이 없습니다.');
+  amount = Number(amount);
+
+  var acct = sh(CONFIG.customers);
+  var map = headerMap(acct);
+  var last = acct.getLastRow();
+  if (last < 2) throw new Error('거래처 장부가 비어 있습니다.');
+
+  var rows = acct.getRange(2, 1, last - 1, acct.getLastColumn()).getValues();
+  var rowIndex = -1, row = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][map['거래처코드']]).trim() === code) { rowIndex = i + 2; row = rows[i]; break; }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+  var name = String(body.name || row[map['거래처명']] || '');
+  var dateStr = fmtDate(body.date) || fmtDate(new Date());
+  var method = String(body.method || '');
+  var memo = String(body.memo || '');
+
+  // 1) 누적수금 더하기
+  var sales = num(row[map['누적매출']]);
+  var before = num(row[map['누적수금']]);
+  var collected = Number(before === '' ? 0 : before) + amount;
+  acct.getRange(rowIndex, map['누적수금'] + 1).setValue(collected);
+
+  // 2) 미수금 — 수식이면 그대로 두고(자동 계산), 숫자면 직접 계산
+  if (map['미수금'] !== undefined) {
+    var unpaidCell = acct.getRange(rowIndex, map['미수금'] + 1);
+    if (!unpaidCell.getFormula()) {
+      var beforeUnpaid = num(row[map['미수금']]);
+      beforeUnpaid = beforeUnpaid === '' ? 0 : Number(beforeUnpaid);
+      var unpaid = sales !== '' ? Number(sales) - collected : beforeUnpaid - amount;
+      unpaidCell.setValue(unpaid);
+    }
+  }
+
+  // 3) 최근거래내역에 수금 1행 (기존 수금 줄과 같은 형식: 구분·품목 = '수금')
+  var tx = sh(CONFIG.transactions);
+  var tmap = headerMap(tx);
+  var width = Math.max(tx.getLastColumn(), 1);
+  var rec = new Array(width).fill('');
+  rec[tmap['일자']] = dateStr;
+  rec[tmap['거래처코드']] = code;
+  rec[tmap['거래처명']] = name;
+  rec[tmap['구분']] = '수금';
+  if (tmap['품목'] !== undefined) rec[tmap['품목']] = '수금';
+  if (tmap['금액'] !== undefined) rec[tmap['금액']] = amount;
+  var memoCell = [method, memo].filter(String).join(' · ');
+  if (tmap['메모(검침 전~후)'] !== undefined) rec[tmap['메모(검침 전~후)']] = memoCell;
+  else if (tmap['비고'] !== undefined) rec[tmap['비고']] = memoCell;
+  tx.appendRow(rec);
+
+  SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
+  var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    date: dateStr,
+    amount: amount,
+    method: method,
+    row: rowIndex,
+    txRow: tx.getLastRow(),
     customer: updated
   };
 }
