@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
 
   var state = {
     customers: [],
@@ -36,7 +36,7 @@
       var raw = localStorage.getItem(KEY);
       if (!raw) return false;
       var d = JSON.parse(raw);
-      state.customers = d.customers || [];
+      state.customers = visibleCustomers(d.customers || []);
       state.checks = d.checks || [];
       state.collections = d.collections || [];
       state.outbox = d.outbox || [];
@@ -132,6 +132,11 @@
   }
 
   function isStopped(c) { return String(c.note || '').indexOf('거래중지') >= 0; }
+
+  /* 거래중지 거래처는 목록·검색·음성 매칭·통계 어디에도 띄우지 않습니다 (시트에 기록만 남김) */
+  function visibleCustomers(list) {
+    return (list || []).filter(function (c) { return !isStopped(c); });
+  }
 
   /* 자동 생성된 메모("거래처명 ○○|●● 100 [5391]")는 중복이라 화면에서 걷어냅니다 */
   function memoText(memo, name) {
@@ -1039,7 +1044,7 @@
     setSync('sync', '동기화 중');
     return apiGet('action=bootstrap&limit=400').then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || '시트 응답 오류');
-      state.customers = d.customers || [];
+      state.customers = visibleCustomers(d.customers || []);
       state.checks = (d.checks || []).concat(keepLocalOnly());
       state.meta.lastSync = new Date().toISOString();
       save();
@@ -1091,7 +1096,7 @@
         var d = JSON.parse(reader.result);
         var customers = d.customers || (Array.isArray(d) ? d : null);
         if (!customers) throw new Error('거래처 목록을 찾을 수 없습니다');
-        state.customers = customers.map(normalizeCustomer);
+        state.customers = visibleCustomers(customers.map(normalizeCustomer));
         if (Array.isArray(d.checks)) state.checks = d.checks.map(normalizeCheck);
         if (Array.isArray(d.collections)) state.collections = d.collections;
         state.meta.sample = false;
@@ -1185,7 +1190,7 @@
           var rows = XLSX.utils.sheet_to_json(wb.Sheets[acctName], { defval: '', raw: false });
           var customers = rows.map(normalizeCustomer).filter(function (c) { return c.code && c.name; });
           if (!customers.length) throw new Error('거래처현황 시트에서 거래처를 찾지 못했습니다');
-          state.customers = customers;
+          state.customers = visibleCustomers(customers);
 
           var logName = wb.SheetNames.filter(function (n) { return n.indexOf('체크') >= 0 || n.indexOf('방문') >= 0; })[0];
           if (logName) {

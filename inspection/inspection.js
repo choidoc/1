@@ -531,10 +531,15 @@
   }
 
   /* ── 거래처 ───────────────────────────────────────────────────── */
+  function onlyActive(list) {
+    // 거래중지 거래처는 고르기·검색·음성 매칭에 띄우지 않습니다.
+    return (list || []).filter(function (c) { return String((c && (c.note || c['비고'])) || '').indexOf('거래중지') < 0; });
+  }
+
   function loadCustomers() {
     var d = readMain();
     state.sheetUrl = (d && d.meta && d.meta.url) || '';
-    state.customers = (d && d.customers) || [];
+    state.customers = onlyActive((d && d.customers) || []);
     if (!state.customers.length && state.sheetUrl) {
       fetchBootstrap();
     } else if (!state.customers.length) {
@@ -548,9 +553,9 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.ok && d.customers && d.customers.length) {
-          state.customers = d.customers;
+          state.customers = onlyActive(d.customers);
           var store = readMain() || { meta: {} };
-          store.customers = d.customers;
+          store.customers = onlyActive(d.customers);
           store.meta = store.meta || {};
           store.meta.url = state.sheetUrl;
           writeMain(store);
