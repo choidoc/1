@@ -11,7 +11,7 @@
   var MAIN_KEY  = 'swgas.v1';           // 현장체크 앱 저장소(거래처·시트 주소)
   var SIG_KEY   = 'swgas.inspect.sig';  // 저장해 둔 내 서명
 
-  /* ── 점검결과 14개 항목 (서식 원문) ───────────────────────────── */
+  /* ── 점검결과 항목 가~파 13개 (서식 원문) ─────────────────────── */
   var GROUPS = [
     { name: '가스누출검사', span: 1, useSub: false },
     { name: '가스용품의 상태점검', span: 5, useSub: true },
@@ -660,6 +660,17 @@
     setTimeout(function () { window.print(); }, 60);
   }
 
+  /* 인쇄할 때는 화면용 compact 배치를 잠시 풀어 종이 양식(표) 배치로 되돌린다. */
+  function beforePrint() {
+    state._wasCompact = document.body.classList.contains('compact');
+    document.body.classList.remove('compact');
+    syncMirrors();
+  }
+  function afterPrint() {
+    document.body.classList.toggle('compact', window.innerWidth <= 720);
+    fitPad(state.padSup); fitPad(state.padCus);
+  }
+
   /* ── 초기화 ───────────────────────────────────────────────────── */
   function bind() {
     $('#btnSave').addEventListener('click', function () { save(false); });
@@ -696,7 +707,7 @@
       ITEMS.forEach(function (it) { state.verdicts[it.code] = '적'; });
       paintVerdicts();
       markDirty();
-      toast('14개 항목을 ‘적’으로 채웠습니다');
+      toast(ITEMS.length + '개 항목을 ‘적’으로 채웠습니다');
     });
 
     $('#custSearch').addEventListener('input', function () {
@@ -793,6 +804,8 @@
     $('#connSave').addEventListener('click', saveConn);
     $('#connTest').addEventListener('click', testConn);
 
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     window.addEventListener('beforeunload', function (e) {
@@ -871,7 +884,7 @@
 
     $('#allGood').click();
     var ja = Object.keys(state.verdicts).filter(function (k) { return state.verdicts[k] === '적'; }).length;
-    out.push('전체 적 채우기: ' + ja + '/14');
+    out.push('전체 적 채우기: ' + ja + '/' + ITEMS.length);
 
     out.push('errors: ' + (errs.length ? errs.join(' | ') : 'none'));
     var box = $('#selftestOut');
