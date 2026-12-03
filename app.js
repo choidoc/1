@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.3.0';
+  var VERSION = '1.4.0';
 
   var state = {
     customers: [],
@@ -478,7 +478,6 @@
   }
 
   function saveCheck() {
-    if (voice.listening) stopVoice();
     var c = findCustomer(state.checkCode);
     if (!c) return;
     var v = state.check;
@@ -551,19 +550,15 @@
     return amountNumber($('#collectAmount').value);
   }
 
-  function openCollect(code, plan) {
+  function openCollect(code) {
     var c = findCustomer(code);
     if (!c) return;
     state.collectCode = String(code);
-    state.collect = {
-      date: (plan && plan.date) || todayISO(),
-      method: (plan && plan.method) || '현금',
-      memo: (plan && plan.memo) || ''
-    };
+    state.collect = { date: todayISO(), method: '현금', memo: '' };
     $('#collectTitle').textContent = '수금 기록';
     $('#collectSub').textContent = c.name + (c.contactNote ? ' · ' + c.contactNote : '');
     $('#collectDate').value = state.collect.date;
-    $('#collectAmount').value = plan && plan.amount ? Number(plan.amount).toLocaleString('ko-KR') : '';
+    $('#collectAmount').value = '';
     $('#collectMemo').value = state.collect.memo || '';
     syncCollectUI();
     openSheet('#collectSheet');
@@ -592,7 +587,6 @@
   }
 
   function saveCollect() {
-    if (voice.listening) stopVoice();
     var c = findCustomer(state.collectCode);
     if (!c) return;
     var amount = collectAmountValue();
@@ -1252,7 +1246,6 @@
     $('#scrim').classList.add('open');
     $(sel).classList.add('open');
     document.body.style.overflow = 'hidden';
-    if (sel === '#checkSheet' || sel === '#collectSheet') placeVoicePanel();
     var el = $(sel).querySelector('button, a, input');
     if (el) setTimeout(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }, 200);
   }
@@ -1263,14 +1256,12 @@
       $('#scrim').classList.remove('open');
       document.body.style.overflow = '';
     }
-    if (sel === '#checkSheet' || sel === '#collectSheet') placeVoicePanel();
   }
 
   function closeAllSheets() {
     $$('.sheet').forEach(function (s) { s.classList.remove('open'); });
     $('#scrim').classList.remove('open');
     document.body.style.overflow = '';
-    placeVoicePanel();
   }
 
   /* ------------------------------ 토스트 ------------------------------ */
@@ -1298,613 +1289,6 @@
     document.querySelector('.top').classList.toggle('compact', tab !== 'list');
     if (tab === 'log') renderLog();
     if (tab === 'settings') renderSettings();
-  }
-
-  /* =====================================================================
-     🎤 말로 체크 — 말한 문장에서 거래처·계량기·용기·메모를 뽑아 체크 시트에 채운다
-     · window.SpeechRecognition / webkitSpeechRecognition (ko-KR)
-     · parseVoiceCheck(문장, 거래처목록) → 채울 값 (헤드리스 점검용으로 노출)
-     ===================================================================== */
-  var SINO = { '영': 0, '공': 0, '일': 1, '이': 2, '삼': 3, '사': 4, '오': 5, '육': 6, '칠': 7, '팔': 8, '구': 9 };
-  var NATIVE = {
-    '하나': 1, '한': 1, '둘': 2, '두': 2, '셋': 3, '세': 3, '넷': 4, '네': 4,
-    '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9, '열': 10
-  };
-
-  function koNumeral(tok) {
-    var total = 0, cur = null;
-    for (var i = 0; i < tok.length; i++) {
-      var ch = tok.charAt(i);
-      if (ch === '백') { total += (cur === null ? 1 : cur) * 100; cur = null; }
-      else if (ch === '십') { total += (cur === null ? 1 : cur) * 10; cur = null; }
-      else if (SINO[ch] !== undefined) cur = SINO[ch];
-      else return null;
-    }
-    return total + (cur === null ? 0 : cur);
-  }
-
-  function normalizeSpeech(raw) {
-    var t = String(raw || '').replace(/\s+/g, ' ').trim();
-    if (!t) return '';
-    // 소수: "1 점 6" → 1.6
-    t = t.replace(/([0-9]+|[영공일이삼사오육칠팔구십]+)\s*(?:점|쩜)\s*([0-9]+|[영공일이삼사오육칠팔구십]+)/g,
-      function (m, a, b) {
-        var x = /^[0-9]+$/.test(a) ? a : koNumeral(a);
-        var y = /^[0-9]+$/.test(b) ? b : koNumeral(b);
-        if (x === null || y === null) return m;
-        return x + '.' + y;
-      });
-    // 붙여 쓴 고유수사 + 단위: "한개", "두구"
-    t = t.replace(/(하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉|열)(?=(?:개|구|미터|메터|kg|킬로|키로)(?![가-힣]))/g,
-      function (m) { return String(NATIVE[m]); });
-    // 띄어 쓴 수사
-    t = t.split(' ').map(function (w) {
-      var m = w.match(/^([영공일이삼사오육칠팔구십백]+)([,.;:!?~]*)$/);
-      if (m) { return String(koNumeral(m[1])) + m[2]; }
-      var m2 = w.match(/^([가-힣]+)([,.;:!?~]*)$/);
-      if (m2 && NATIVE[m2[1]]) return String(NATIVE[m2[1]]) + m2[2];
-      return w;
-    }).join(' ');
-    // 숫자 쉼표
-    t = t.replace(/(\d),(\d)/g, '$1$2').replace(/(\d),(\d)/g, '$1$2');
-    // "사용중입니다" → "사용중"
-    t = t.replace(/(사용\s*중|사용중|사용\s*전|사용전)\s*(?:입니다|이에요|예요|이요|이고|이며|이구요)/g, '$1 ');
-    return t;
-  }
-
-  function normName(s) {
-    return String(s || '').toLowerCase().replace(/[\s·.,()\-:;!?'"~]/g, '');
-  }
-
-  function bigramsOf(s) {
-    var out = {}, i;
-    for (i = 0; i < s.length - 1; i++) out[s.substr(i, 2)] = (out[s.substr(i, 2)] || 0) + 1;
-    return out;
-  }
-  function diceScore(a, b) {
-    if (a === b) return 1;
-    if (a.length < 2 || b.length < 2) return 0;
-    var A = bigramsOf(a), B = bigramsOf(b), inter = 0, n = 0, k;
-    for (k in A) { n += A[k]; if (B[k]) inter += Math.min(A[k], B[k]); }
-    for (k in B) n += B[k];
-    return n ? (2 * inter) / n : 0;
-  }
-
-  /* 거래처 이름 부분/유사 일치. 비슷한 곳이 둘 이상이면 고르지 않고 알린다. */
-  function matchCustomer(text, customers) {
-    var res = { best: null, ties: [] };
-    if (!customers || !customers.length) return res;
-    var flat = normName(text);
-    var scored = [];
-    customers.forEach(function (c) {
-      var nm = normName(c.name);
-      if (nm.length < 2 || !flat) return;
-      var score = 0;
-      if (flat.indexOf(nm) >= 0) score = 100 + nm.length;
-      else if (nm.length >= 3) {
-        for (var len = Math.max(3, nm.length - 2); len <= nm.length + 1; len++) {
-          for (var i = 0; i + len <= flat.length; i++) {
-            var win = flat.substr(i, len);
-            if (nm.indexOf(win) === 0) { score = Math.max(score, 0.96); continue; }
-            var d = diceScore(win, nm);
-            if (d > score) score = d;
-          }
-        }
-      }
-      if (score >= 0.8) scored.push({ c: c, score: score });
-    });
-    scored.sort(function (a, b) { return b.score - a.score; });
-    if (!scored.length) return res;
-    if (scored[0].score >= 100) { res.best = scored[0].c; return res; }
-    if (scored.length > 1 && scored[0].score - scored[1].score < 0.05) {
-      res.ties = scored.filter(function (x) { return scored[0].score - x.score < 0.05; })
-        .map(function (x) { return x.c; });
-      return res;
-    }
-    res.best = scored[0].c;
-    return res;
-  }
-
-  var MEMO_MAX = 60;
-  function uniqJoin(arr) {
-    var out = [];
-    arr.forEach(function (s) {
-      s = String(s || '').trim();
-      if (!s) return;
-      if (out.indexOf(s) < 0) out.push(s);
-    });
-    return out.join(', ').slice(0, MEMO_MAX);
-  }
-
-  /**
-   * 말한 문장 → 체크 시트에 채울 값
-   * 예: "서원초등학교 계량기 18667 왼쪽 두 개 사용 중 오른쪽 두 개 사용 전"
-   *     "심응식 5400 다 비었음" / "복지골식당 계량기 1234"
-   */
-  function parseVoiceCheck(rawText, customers) {
-    var t = normalizeSpeech(rawText);
-    var plan = {
-      text: String(rawText || ''), customer: null, customerTies: [], meter: '',
-      left: null, right: null, size: '', level: null, memo: '', blocked: ''
-    };
-    if (!t) return plan;
-
-    var cm = matchCustomer(t, customers);
-    plan.customer = cm.best;
-    plan.customerTies = cm.ties;
-
-    // 규격(50kg) — 계량기 숫자로 오인하지 않게 먼저 덜어 낸다
-    var sizeM = t.match(/(20|30|50|100)\s*(?:kg|킬로|키로|킬로그램)/);
-    if (sizeM) plan.size = sizeM[1];
-    var core = t.replace(/(20|30|50|100)\s*(?:kg|킬로|키로|킬로그램)/g, ' ');
-
-    // 계량기 숫자: "계량기 18667" 또는 문장 안의 네 자리 이상 숫자
-    var mm = core.match(/계량기\s*(?:는|은|이|가|숫자|지침|값|눈금|기록|기)?\s*([0-9]{3,7})/) ||
-      core.match(/(?:^|\s)([0-9]{4,7})(?=\s|$)/);
-    if (mm) plan.meter = mm[1];
-
-    // 용기 상태: 왼쪽/오른쪽
-    var reSide = /(왼쪽|좌측|왼편|오른쪽|우측|오른편)\s*(?:에는|에|은|는|이|가|쪽|편|의)?\s*(?:(\d{1,2})\s*개\s*(?:씩|가|이|는|를|의)?\s*)?(사용\s*중|사용중|쓰는\s*중|쓰고\s*있|사용\s*전|사용전|안\s*씀|안\s*쓴|새\s*것|새거)/g;
-    var sm;
-    while ((sm = reSide.exec(core))) {
-      var side = /^(왼|좌)/.test(sm[1]) ? 'left' : 'right';
-      var on = /사용\s*중|사용중|쓰는\s*중|쓰고\s*있/.test(sm[3]);
-      plan[side] = { state: on ? 'O' : 'X', count: sm[2] ? Number(sm[2]) : null };
-    }
-
-    // 양쪽 모두
-    var reBoth = /(양쪽|양측|둘\s*다|두\s*쪽|모두|전부)\s*(?:에는|에|은|는|이|가)?\s*(?:(\d{1,2})\s*개\s*(?:씩)?\s*)?(사용\s*중|사용중|사용\s*전|사용전|새\s*것|안\s*씀)/;
-    var bm = core.match(reBoth);
-    if (bm) {
-      var st = /사용\s*중|사용중/.test(bm[3]) ? 'O' : 'X';
-      var cnt = bm[2] ? Number(bm[2]) : null;
-      plan.left = { state: st, count: cnt };
-      plan.right = { state: st, count: cnt };
-    }
-
-    // 잔량
-    var lv = core.match(/(\d{1,3})\s*(?:%|프로|퍼센트)/);
-    if (lv) plan.level = Math.max(0, Math.min(100, Number(lv[1])));
-    else if (/(가득|만땅|꽉\s*찼|다\s*찼|다\s*찬|다\s*차|100\s*프로)/.test(core)) plan.level = 100;
-    else if (/(반\s*(?:정도|통|쯤))/.test(core)) plan.level = 50;
-    else if (/(다\s*비었|다\s*떨어|바닥|다\s*썼|다\s*씀|비어\s*있|빈\s*통|빈통)/.test(core)) plan.level = 0;
-
-    // 메모
-    var parts = [];
-    var memoM = core.match(/메모\s*(?:는|에|좀|:)?\s*(.+)$/);
-    if (memoM) parts.push(memoM[1].replace(/^[\s,.:]+/, '').replace(/\s*(?:입니다|이에요|예요|이요)$/, '').trim());
-    if (/(가스통|통)\s*(교체|바꿈|바꿔|갈이)|교체\s*(했|해|함)/.test(core)) parts.push('가스통 교체');
-    if (/(부재중|안\s*계심|없었|못\s*만났)/.test(core)) parts.push('부재중');
-    if (/연락처\s*(변경|바뀜|수정)/.test(core)) parts.push('연락처 변경');
-    if (/검침만/.test(core)) parts.push('검침만');
-    if (plan.level === 0 && /(다\s*비었|비어\s*있|빈\s*통|빈통)/.test(core)) parts.push('다 비었음');
-    plan.memo = uniqJoin(parts);
-
-    return plan;
-  }
-
-  /* ── 💰 수금 말 알아듣기 ──────────────────────────────────────── */
-
-  /** "50만 원" "150만원" "24,090원" "이십사만 원" "삼십만" → 숫자(원) */
-  function parseKrw(raw) {
-    var t = normalizeSpeech(raw);
-    var total = 0, hit = false;
-    // 고유수사 + 만/천 (이십사만, 삼십만, 오천)
-    t = t.replace(/([영공일이삼사오육칠팔구십백]+)\s*(만|천)\s*(원)?/g, function (m, num, unit) {
-      var v = koNumeral(num);
-      if (v === null) return m;
-      total += v * (unit === '만' ? 10000 : 1000);
-      hit = true;
-      return ' ';
-    });
-    // 숫자 + 만/천 (50만 원, 150만원, 3천원)
-    t = t.replace(/(\d[\d,]*)\s*(만|천)\s*(원)?/g, function (m, num, unit) {
-      total += Number(String(num).replace(/,/g, '')) * (unit === '만' ? 10000 : 1000);
-      hit = true;
-      return ' ';
-    });
-    // 남은 숫자 (24,090원 / 24090)
-    var m2 = t.match(/(\d[\d,]{3,})\s*(원)?/);
-    if (m2) { total += Number(m2[1].replace(/,/g, '')); hit = true; }
-    else {
-      var m3 = t.match(/(\d{1,3})\s*원/);
-      if (m3) { total += Number(m3[1]); hit = true; }
-    }
-    return hit && total > 0 ? total : 0;
-  }
-
-  /** "오늘" "어제" "12월 2일" "3일" → 2026-12-03 */
-  function parseVoiceDate(t) {
-    var now = new Date(); now.setHours(0, 0, 0, 0);
-    function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-    function shift(n, label) { return { date: iso(new Date(now.getTime() - n * 86400000)), label: label }; }
-    if (/그저께|그제|그끄제/.test(t)) return shift(2, '그제');
-    if (/어제|어저께/.test(t)) return shift(1, '어제');
-    if (/오늘|금일/.test(t)) return { date: iso(now), label: '오늘' };
-
-    var mo = 0, dy = 0;
-    var m = t.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
-    if (m) { mo = Number(m[1]); dy = Number(m[2]); }
-    else {
-      var m2 = t.match(/(?:^|\s)(\d{1,2})\s*[\/\.]\s*(\d{1,2})(?=\s|$)/);
-      if (m2) { mo = Number(m2[1]); dy = Number(m2[2]); }
-      else {
-        var m3 = t.match(/(\d{1,2})\s*일/);
-        if (m3) { mo = now.getMonth() + 1; dy = Number(m3[1]); }
-      }
-    }
-    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-      var y = now.getFullYear();
-      var cand = new Date(y, mo - 1, dy);
-      if (cand.getTime() - now.getTime() > 30 * 86400000) cand = new Date(y - 1, mo - 1, dy);
-      return { date: iso(cand), label: mo + '월 ' + dy + '일' };
-    }
-    return { date: iso(now), label: '오늘' };
-  }
-
-  /**
-   * 말한 문장 → 수금 기록
-   * 예: "복지골식당 오늘 50만 원 계좌이체 수금" / "원명욱 12월 2일 24090원 현금 입금"
-   */
-  function parseVoiceCollection(rawText, customers) {
-    var t = normalizeSpeech(rawText);
-    var plan = {
-      mode: false, text: String(rawText || ''), customer: null, customerTies: [],
-      date: '', dateLabel: '', amount: 0, method: '', memo: ''
-    };
-    if (!t) return plan;
-
-    var strong = /수금|입금|받았|받아|수령|정산|거뒀|거둠/.test(t);
-    var methodWord = /계좌|이체|송금|통장|현금|카드/.test(t);
-    var moneyWord = /(\d|만|천|백)\s*원/.test(t);
-    var checkWord = /계량기|용기|사용중|사용전|잔량|교체|빈통/.test(t);
-    var amount = parseKrw(t);
-
-    var isCollect = strong || (amount > 0 && (methodWord || moneyWord));
-    if (!isCollect) return plan;
-    if (checkWord && !strong) return plan;   // 계량기·용기 이야기는 체크 기록으로
-
-    plan.mode = true;
-    plan.amount = amount;
-    var dm = parseVoiceDate(t);
-    plan.date = dm.date;
-    plan.dateLabel = dm.label;
-
-    if (/계좌|이체|송금|통장|뱅킹|온라인/.test(t)) plan.method = '계좌이체';
-    else if (/현금/.test(t)) plan.method = '현금';
-    else if (/카드/.test(t)) plan.method = '카드';
-
-    var mm = t.match(/메모\s*(?:는|에|좀|:)?\s*(.+)$/);
-    if (mm) plan.memo = mm[1].replace(/^[\s,.:]+/, '').replace(/\s*(?:입니다|이에요|예요|이요)$/, '').trim();
-
-    var cm = matchCustomer(t, customers);
-    plan.customer = cm.best;
-    plan.customerTies = cm.ties;
-    return plan;
-  }
-
-  function planTagsCol(plan) {
-    var tags = [{ t: '💰 수금 기록', k: '' }];
-    if (plan.customer) tags.push({ t: '거래처 ' + plan.customer.name, k: '' });
-    else if (plan.customerTies && plan.customerTies.length) {
-      tags.push({ t: '거래처 확인 필요: ' + plan.customerTies.slice(0, 3).map(function (c) { return c.name; }).join(' / '), k: 'warn' });
-    } else tags.push({ t: '거래처를 찾지 못했습니다', k: 'warn' });
-    if (plan.date) tags.push({ t: '수금일 ' + plan.date, k: '' });
-    if (plan.amount) tags.push({ t: '수금액 ' + fmtNum(plan.amount) + '원', k: '' });
-    else tags.push({ t: '금액을 말해 주세요 (예: 50만 원)', k: 'warn' });
-    if (plan.method) tags.push({ t: plan.method, k: '' });
-    if (plan.memo) tags.push({ t: '메모: ' + plan.memo, k: '' });
-    return tags;
-  }
-
-  function applyCollectionPlan(plan) {
-    if (!plan || !plan.customer) return 0;
-    var open = $('#collectSheet').classList.contains('open');
-    var same = String(state.collectCode) === String(plan.customer.code);
-    if (!open || !same) {
-      openCollect(plan.customer.code, plan);
-      placeVoicePanel();
-      return 1;
-    }
-    if (plan.date) { $('#collectDate').value = plan.date; state.collect.date = plan.date; }
-    if (plan.amount) $('#collectAmount').value = Number(plan.amount).toLocaleString('ko-KR');
-    if (plan.method) state.collect.method = plan.method;
-    if (plan.memo) $('#collectMemo').value = plan.memo;
-    syncCollectUI();
-    return 1;
-  }
-
-  function renderVoiceLogCol(plan) {
-    var box = $('#voiceLog');
-    if (!box) return;
-    box.innerHTML = planTagsCol(plan).map(function (x) {
-      return '<span class="tag ' + (x.k || '') + '">' + esc(x.t) + '</span>';
-    }).join('');
-  }
-
-  /** 말한 문장을 수금/체크 중 어느 쪽으로 처리할지 정한다 */
-  function routeVoice(text) {
-    voice.colPlan = null;
-    var col = parseVoiceCollection(text, state.customers);
-    if (col.mode) {
-      voice.colPlan = col;
-      applyCollectionPlan(col);
-      renderVoiceLogCol(col);
-      return 'collect';
-    }
-    var plan = parseVoiceCheck(text, state.customers);
-    voice.plan = plan;
-    applyCheckPlan(plan);
-    renderVoiceLog(plan);
-    return 'check';
-  }
-
-  /* ── 채운 값 미리보기 태그 ── */
-  function vesselTag(side, label) {
-    if (!side) return '';
-    var n = side.count == null ? '' : side.count + '개 ';
-    return label + ' ' + n + (side.state === 'O' ? '사용중' : '사용전');
-  }
-
-  function planTags(plan) {
-    var tags = [];
-    if (plan.customer) tags.push({ t: '거래처 ' + plan.customer.name, k: '' });
-    if (plan.customerTies && plan.customerTies.length) {
-      tags.push({ t: '거래처 확인 필요: ' + plan.customerTies.slice(0, 3).map(function (c) { return c.name; }).join(' / '), k: 'warn' });
-    }
-    if (plan.meter) tags.push({ t: '계량기 ' + fmtNum(plan.meter), k: '' });
-    if (plan.left) tags.push({ t: vesselTag(plan.left, '좌측'), k: '' });
-    if (plan.right) tags.push({ t: vesselTag(plan.right, '우측'), k: '' });
-    if (plan.size) tags.push({ t: plan.size + 'kg', k: '' });
-    if (plan.level !== null && plan.level !== undefined) tags.push({ t: '잔량 ' + plan.level + '%', k: plan.level === 0 ? 'bad' : '' });
-    if (plan.memo) tags.push({ t: '메모: ' + plan.memo, k: '' });
-    if (plan.blocked) tags.push({ t: plan.blocked + '로 바꾸려면 시트를 닫고 다시 말해 주세요', k: 'warn' });
-    return tags;
-  }
-
-  function applyCheckPlan(plan) {
-    var touched = 0;
-    plan.blocked = '';
-    if (plan.customer) {
-      var sheetOpen = $('#checkSheet').classList.contains('open');
-      var same = String(state.checkCode) === String(plan.customer.code);
-      if (!same || !sheetOpen) {
-        var typing = $('#meterInput').value.trim() !== '' || $('#memoInput').value.trim() !== '';
-        if (sheetOpen && !same && typing) {
-          // 쓰던 체크를 말로 덮어쓰지 않는다
-          plan.blocked = plan.customer.name;
-          return touched;
-        }
-        openCheck(plan.customer.code);
-        placeVoicePanel();
-        touched++;
-      }
-    }
-    if (!$('#checkSheet').classList.contains('open')) return touched;
-
-    var v = state.check;
-    if (plan.meter) { $('#meterInput').value = plan.meter; touched++; }
-    if (plan.left) { v.left.state = plan.left.state; if (plan.left.count != null) v.left.count = plan.left.count; touched++; }
-    if (plan.right) { v.right.state = plan.right.state; if (plan.right.count != null) v.right.count = plan.right.count; touched++; }
-    if (plan.size) { v.size = plan.size; touched++; }
-    if (plan.level !== null && plan.level !== undefined) { v.level = plan.level; touched++; }
-    if (plan.memo) {
-      var base = voice.baseSet ? voice.baseMemo : $('#memoInput').value.trim();
-      $('#memoInput').value = base ? base + ', ' + plan.memo : plan.memo;
-      touched++;
-    }
-    if (touched) syncCheckUI();
-    return touched;
-  }
-
-  /* ── 음성 인식 세션 ───────────────────────────────────────────── */
-  var voice = {
-    rec: null, listening: false, supported: false, finalText: '', plan: null, colPlan: null,
-    baseSet: false, baseMemo: '', restarts: 0
-  };
-
-  function voiceCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
-
-  function setMicState(on) {
-    ['btnMic', 'checkMic', 'collectMic'].forEach(function (id) {
-      var b = document.getElementById(id);
-      if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-    var s = $('#micState');
-    if (s) s.textContent = on ? '듣는 중 · 다시 누르면 멈춥니다' : '거래처·계량기·용기를 말로 채웁니다';
-  }
-
-  function placeVoicePanel() {
-    var p = $('#voicePanel');
-    if (!p) return;
-    var sheet = $('#collectSheet').classList.contains('open') ? $('#collectSheet') : $('#checkSheet');
-    if (sheet.classList.contains('open')) {
-      p.classList.add('inline');
-      var body = sheet.querySelector('.sheet-body');
-      if (body && p.parentNode !== body) body.insertBefore(p, body.firstChild);
-    } else {
-      p.classList.remove('inline');
-      if (p.parentNode !== document.body) document.body.appendChild(p);
-    }
-  }
-
-  function voicePanel(open) {
-    var p = $('#voicePanel');
-    if (!p) return;
-    if (open) { placeVoicePanel(); p.hidden = false; document.body.classList.add('voice-on'); }
-    else { p.hidden = true; document.body.classList.remove('voice-on'); }
-  }
-
-  function renderVoiceLog(plan) {
-    var box = $('#voiceLog');
-    if (!box) return;
-    var tags = plan ? planTags(plan) : [];
-    if (!tags.length) {
-      box.innerHTML = '<span class="none">아직 알아들은 항목이 없습니다. 예: “복지골식당 계량기 1234”</span>';
-      return;
-    }
-    box.innerHTML = tags.map(function (x) {
-      return '<span class="tag ' + (x.k || '') + '">' + esc(x.t) + '</span>';
-    }).join('');
-  }
-
-  function voiceIdleUI() {
-    var dot = $('#vdot');
-    if (dot) dot.classList.add('idle');
-    $('#voiceTitle').textContent = '음성 입력 완료';
-    $('#voiceHint').textContent = '채운 내용을 확인하세요';
-    $('#voiceStop').hidden = true;
-    $('#voiceAgain').hidden = false;
-    $('#voiceOk').hidden = false;
-  }
-
-  function startVoice() {
-    var Ctor = voiceCtor();
-    if (!Ctor) {
-      toast('이 브라우저는 음성 입력을 지원하지 않습니다 · 크롬에서 열어 주세요', 'warn');
-      return;
-    }
-    if (voice.listening) return;
-    voice.finalText = '';
-    voice.plan = null;
-    voice.colPlan = null;
-    voice.restarts = 0;
-    voice.baseSet = true;
-    voice.baseMemo = $('#memoInput').value.trim();
-
-    voicePanel(true);
-    $('#voiceLive').textContent = '말씀해 주세요…';
-    $('#voiceLog').innerHTML = '';
-    $('#vdot').classList.remove('idle');
-    $('#voiceTitle').textContent = '듣고 있습니다';
-    $('#voiceHint').textContent = '다시 누르면 멈춥니다';
-    $('#voiceTip').textContent = '예: “서원초등학교 계량기 18667 왼쪽 두 개 사용 중” · “복지골식당 오늘 50만 원 계좌이체 수금”';
-    $('#voiceStop').hidden = false;
-    $('#voiceAgain').hidden = true;
-    $('#voiceOk').hidden = true;
-
-    var rec = new Ctor();
-    rec.lang = 'ko-KR';
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-
-    rec.onresult = function (e) {
-      var interim = '';
-      for (var i = e.resultIndex; i < e.results.length; i++) {
-        var r = e.results[i];
-        if (r.isFinal) voice.finalText = (voice.finalText + ' ' + r[0].transcript).replace(/\s+/g, ' ').trim();
-        else interim += r[0].transcript;
-      }
-      var heard = (voice.finalText + ' ' + interim).replace(/\s+/g, ' ').trim();
-      if (heard) {
-        $('#voiceLive').innerHTML = '<span class="said">' + esc(heard.slice(-140)) + '</span>';
-      }
-      if (voice.finalText) routeVoice(voice.finalText);
-    };
-
-    rec.onerror = function (ev) {
-      var err = (ev && ev.error) || '';
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
-        voice.listening = false;
-        setMicState(false);
-        voiceIdleUI();
-        $('#voiceLive').textContent = '마이크 사용이 허용되지 않았습니다. 주소창 옆 자물쇠(또는 ⋮) → 사이트 설정에서 마이크를 허용한 뒤 “다시 말하기”를 눌러 주세요.';
-        $('#voiceLive').style.color = '#ffb4ad';
-      } else if (err === 'audio-capture') {
-        voice.listening = false;
-        setMicState(false);
-        voiceIdleUI();
-        $('#voiceLive').textContent = '마이크를 찾지 못했습니다. 폰 설정에서 마이크 권한을 확인해 주세요.';
-        $('#voiceLive').style.color = '#ffb4ad';
-      } else if (err === 'network') {
-        voice.listening = false;
-        setMicState(false);
-        voiceIdleUI();
-        $('#voiceLive').textContent = '음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.';
-        $('#voiceLive').style.color = '#ffb4ad';
-      } else if (err === 'no-speech' && voice.listening) {
-        $('#voiceLive').textContent = '아직 말소리가 들리지 않습니다. 마이크 가까이에서 다시 말씀해 주세요.';
-      }
-    };
-
-    rec.onend = function () {
-      if (!voice.listening) return;
-      voice.restarts++;
-      if (voice.restarts > 40) { stopVoice(); return; }
-      try { rec.start(); }
-      catch (e) { setTimeout(function () { if (voice.listening) { try { rec.start(); } catch (e2) { stopVoice(); } } }, 350); }
-    };
-
-    voice.rec = rec;
-    voice.listening = true;
-    setMicState(true);
-    try { rec.start(); }
-    catch (e) {
-      voice.listening = false;
-      setMicState(false);
-      voiceIdleUI();
-      $('#voiceLive').textContent = '음성 입력을 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
-    }
-  }
-
-  function stopVoice() {
-    voice.listening = false;
-    setMicState(false);
-    if (voice.rec) { try { voice.rec.stop(); } catch (e) {} }
-    voiceIdleUI();
-    $('#voiceLive').style.color = '';
-    if (voice.finalText) {
-      var kind = routeVoice(voice.finalText);
-      var n = kind === 'collect' ? planTagsCol(voice.colPlan || {}).length : planTags(voice.plan || {}).length;
-      $('#voiceLive').innerHTML = '<span class="said">들은 말: ' + esc(voice.finalText.slice(-140)) + '</span>';
-      $('#voiceHint').textContent = n ? n + '개 항목 채움' : '채운 항목 없음';
-      $('#voiceTip').textContent = kind === 'collect'
-        ? '거래처·날짜·금액을 확인하고 저장을 누르세요.'
-        : ($('#checkSheet').classList.contains('open')
-          ? '저장을 누르면 이 내용으로 기록됩니다. 틀린 칸은 직접 고치세요.'
-          : '거래처를 찾지 못했습니다면 이름을 또렷하게 다시 말해 주세요.');
-      if (n) toast(kind === 'collect' ? '수금 기록을 채웠습니다 · 확인 후 저장' : '말로 채웠습니다 · 저장을 누르세요', 'ok');
-    } else {
-      $('#voiceLive').textContent = '들은 말이 없습니다.';
-      $('#voiceLog').innerHTML = '<span class="none">마이크 가까이에서 또렷하게 말씀해 주세요.</span>';
-    }
-  }
-
-  function closeVoice() {
-    if (voice.listening) stopVoice();
-    voicePanel(false);
-  }
-
-  function initVoice() {
-    var btn = $('#btnMic');
-    if (!btn) return;
-    voice.supported = !!voiceCtor();
-    if (!voice.supported) {
-      btn.classList.add('unsupported');
-      btn.title = '이 브라우저는 음성 입력을 지원하지 않습니다';
-      $('#micState').textContent = '이 브라우저는 음성 입력을 지원하지 않습니다';
-      btn.addEventListener('click', function () {
-        toast('이 브라우저는 음성 입력을 지원하지 않습니다 · 크롬(안드로이드)에서 열어 주세요', 'warn');
-      });
-      return;
-    }
-    btn.addEventListener('click', function () {
-      if (voice.listening) stopVoice(); else startVoice();
-    });
-    ['checkMic', 'collectMic'].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) el.addEventListener('click', function () {
-        if (voice.listening) stopVoice(); else startVoice();
-      });
-    });
-    $('#voiceStop').addEventListener('click', stopVoice);
-    $('#voiceClose').addEventListener('click', closeVoice);
-    $('#voiceOk').addEventListener('click', closeVoice);
-    $('#voiceAgain').addEventListener('click', startVoice);
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !$('#voicePanel').hidden) closeVoice();
-    });
   }
 
   /* ------------------------------ 이벤트 연결 ------------------------------ */
@@ -2210,7 +1594,6 @@
     state.sort = state.meta.sort || 'route';
 
     bind();
-    initVoice();
     renderChips();
     renderList();
     renderLog();
@@ -2239,9 +1622,4 @@
 
   // 디버그용 (콘솔에서만 사용)
   window.__swgas = { state: state, sync: sync, render: function () { renderChips(); renderList(); renderLog(); renderSettings(); } };
-  window.__swgasVoice = {
-    parseVoiceCheck: parseVoiceCheck, applyCheckPlan: applyCheckPlan, planTags: planTags,
-    parseVoiceCollection: parseVoiceCollection, applyCollectionPlan: applyCollectionPlan,
-    planTagsCol: planTagsCol, routeVoice: routeVoice, voice: voice
-  };
 })();

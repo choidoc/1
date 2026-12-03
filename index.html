@@ -44,14 +44,6 @@
       </button>
     </div>
 
-    <button type="button" class="mic-btn" id="btnMic" aria-pressed="false" aria-label="말로 체크">
-      <span class="mic-ico">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8.5 21h7"/></svg>
-      </span>
-      <span class="mic-txt">말로 체크</span>
-      <span class="mic-state" id="micState">거래처·계량기·용기를 말로 채웁니다</span>
-    </button>
-
     <div class="chips" id="chips" role="group" aria-label="거래처 필터">
       <button class="chip" data-filter="all" aria-pressed="true">전체 <span class="n" id="nAll">0</span></button>
       <button class="chip" data-filter="monthly" aria-pressed="false">매달 <span class="n" id="nMonthly">0</span></button>
@@ -187,7 +179,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.2.0</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.0</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -226,9 +218,6 @@
       <h2 id="checkTitle">체크 기록</h2>
       <div class="s" id="checkSub"></div>
     </div>
-    <button class="close-x" id="checkMic" aria-label="말로 입력" title="말로 입력">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8.5 21h7"/></svg>
-    </button>
     <button class="close-x" id="checkClose" aria-label="닫기">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
     </button>
@@ -325,9 +314,6 @@
       <h2 id="collectTitle">수금 기록</h2>
       <div class="s" id="collectSub"></div>
     </div>
-    <button class="close-x" id="collectMic" aria-label="말로 입력" title="말로 입력">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8.5 21h7"/></svg>
-    </button>
     <button class="close-x" id="collectClose" aria-label="닫기">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
     </button>
@@ -400,24 +386,6 @@
 </section>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<!-- 🎤 말로 체크 패널 (체크 시트가 열려 있으면 그 안으로 옮겨 붙습니다) -->
-<div class="voice" id="voicePanel" hidden>
-  <div class="voice-head">
-    <span class="vdot" id="vdot"></span>
-    <b id="voiceTitle">듣고 있습니다</b>
-    <span class="voice-hint" id="voiceHint">다시 누르면 멈춥니다</span>
-    <button type="button" class="voice-x" id="voiceClose" aria-label="닫기">×</button>
-  </div>
-  <div class="voice-live" id="voiceLive" role="status" aria-live="polite">말씀해 주세요…</div>
-  <div class="voice-log" id="voiceLog"></div>
-  <div class="voice-tip" id="voiceTip">예: “서원초등학교 계량기 18667 왼쪽 두 개 사용 중 오른쪽 두 개 사용 전”</div>
-  <div class="voice-actions">
-    <button type="button" class="vstop" id="voiceStop">■ 멈추기</button>
-    <button type="button" class="vagain" id="voiceAgain">다시 말하기</button>
-    <button type="button" class="vok" id="voiceOk">확인</button>
-  </div>
-</div>
 
 <script src="app.js"></script>
 </body>

@@ -49,13 +49,6 @@
     <input id="custSearch" type="search" placeholder="거래처 이름 · 주소로 찾기" autocomplete="off" enterkeyhint="search" aria-label="거래처 찾기">
     <button id="custClear" class="mini-x" aria-label="지우기" hidden>×</button>
   </div>
-  <button type="button" class="mic-btn" id="btnMic" aria-pressed="false" aria-label="말로 입력">
-    <span class="mic-ico">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8.5 21h7"/></svg>
-    </span>
-    <span class="mic-txt">말로 입력</span>
-    <span class="mic-state" id="micState">거래처·시설·판정을 말로 채웁니다</span>
-  </button>
   <div class="finder-list" id="custList" hidden></div>
   <div class="finder-hint" id="finderHint">거래처를 고르면 소비자 상호·주소·전화번호가 채워집니다. (직접 적어도 됩니다)</div>
 </section>
@@ -253,24 +246,6 @@
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<!-- 🎤 음성 입력 패널 (인쇄되지 않음) -->
-<div class="voice no-print" id="voicePanel" hidden>
-  <div class="voice-head">
-    <span class="vdot" id="vdot"></span>
-    <b id="voiceTitle">듣고 있습니다</b>
-    <span class="voice-hint" id="voiceHint">다시 누르면 멈춥니다</span>
-    <button type="button" class="x voice-x" id="voiceClose" aria-label="닫기">×</button>
-  </div>
-  <div class="voice-live" id="voiceLive" role="status" aria-live="polite">말씀해 주세요…</div>
-  <div class="voice-log" id="voiceLog"></div>
-  <div class="voice-tip" id="voiceTip">예: “전체 적”, “카 부”, “강관 15A 12미터”, “보일러 FE 옥내 1.6”, “퓨즈콕 2개”</div>
-  <div class="voice-actions">
-    <button type="button" class="vstop" id="voiceStop">■ 멈추기</button>
-    <button type="button" class="vagain" id="voiceAgain">다시 말하기</button>
-    <button type="button" class="vok" id="voiceOk">확인</button>
-  </div>
-</div>
 
 <!-- 기록 보기 -->
 <div class="overlay" id="listOverlay" hidden>
