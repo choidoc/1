@@ -1547,7 +1547,7 @@
     voice.supported = !!voiceCtor();
     if (!voice.supported) {
       btn.classList.add('unsupported');
-      btn.setAttribute('aria-disabled', 'true');
+      btn.title = '이 브라우저는 음성 입력을 지원하지 않습니다';
       $('#micState').textContent = '이 브라우저는 음성 입력을 지원하지 않습니다';
       btn.addEventListener('click', function () {
         toast('이 브라우저는 음성 입력을 지원하지 않습니다 · 크롬(안드로이드)에서 열어 주세요', 'warn');
