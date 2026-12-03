@@ -61,7 +61,8 @@
     records: [],
     customers: [],
     sheetUrl: '',
-    custCode: ''
+    custCode: '',
+    pendingCode: ''
   };
 
   var errs = (window.__errs = window.__errs || []);
@@ -553,6 +554,7 @@
           store.meta = store.meta || {};
           store.meta.url = state.sheetUrl;
           writeMain(store);
+          applyPendingCode();
         }
       })
       .catch(function () {});
@@ -580,6 +582,47 @@
         '<b>' + esc(c.name) + '</b><span>' + esc(c.address || '') + (c.phone ? ' · ' + esc(c.phone) : '') + '</span></button>';
     }).join('');
     list.hidden = false;
+  }
+
+  /* ── 현장체크 앱에서 ?code=거래처코드 로 들어온 경우 ───────── */
+  function urlParam(name) {
+    var m = String(location.search || '').match(new RegExp('[?&]' + name + '=([^&]+)'));
+    return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
+  }
+
+  function applyPendingCode() {
+    var code = state.pendingCode;
+    if (!code) return false;
+    if (!state.customers.length) return false;   // 거래처 목록을 아직 못 받았으면 나중에 다시
+    var c = state.customers.filter(function (x) { return String(x.code) === String(code); })[0];
+    state.pendingCode = '';
+    if (!c) {
+      toast('거래처를 찾지 못했습니다 · 목록에서 골라 주세요');
+      return false;
+    }
+    var rec = (state.records || []).filter(function (r) {
+      return String(r.code) === String(code) && r.inspectDate === todayISO();
+    })[0];
+    if (rec) {
+      applyRecord(rec);
+      toast(c.name + ' · 오늘 저장한 점검표를 이어서 엽니다');
+    } else {
+      state.id = '';
+      state.custCode = c.code;
+      $('#cusName').value = c.name || '';
+      $('#cusAddr').value = c.address || '';
+      $('#cusTel').value = c.phone || '';
+      $('#custClear').hidden = false;
+      $('#finderHint').textContent = c.name + ' · ' + (c.address || '주소 없음');
+      updateHeader();
+      markClean();
+      toast(c.name + ' · 새 점검표');
+    }
+    // 주소창의 code는 지워 새로고침할 때 다시 채우지 않게 한다
+    try {
+      if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
+    } catch (e) {}
+    return true;
   }
 
   function pickCustomer(code) {
@@ -670,6 +713,603 @@
     document.body.classList.toggle('compact', window.innerWidth <= 720);
     fitPad(state.padSup); fitPad(state.padCus);
   }
+
+  /* =====================================================================
+     🎤 음성 입력 — 한국어로 말한 문장에서 점검표 항목을 찾아 채운다
+     · window.SpeechRecognition / webkitSpeechRecognition (ko-KR)
+     · parseVoiceInspection(문장, 거래처목록) → 채울 값 (헤드리스 점검용으로 노출)
+     ===================================================================== */
+  var SINO = { '영': 0, '공': 0, '일': 1, '이': 2, '삼': 3, '사': 4, '오': 5, '육': 6, '칠': 7, '팔': 8, '구': 9 };
+  var NATIVE_NUM = {
+    '하나': 1, '한': 1, '둘': 2, '두': 2, '셋': 3, '세': 3, '넷': 4, '네': 4,
+    '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9, '열': 10
+  };
+
+  function koNumeral(tok) {
+    var total = 0, cur = null;
+    for (var i = 0; i < tok.length; i++) {
+      var ch = tok.charAt(i);
+      if (ch === '백') { total += (cur === null ? 1 : cur) * 100; cur = null; }
+      else if (ch === '십') { total += (cur === null ? 1 : cur) * 10; cur = null; }
+      else if (SINO[ch] !== undefined) cur = SINO[ch];
+      else return null;
+    }
+    return total + (cur === null ? 0 : cur);
+  }
+
+  /* 말로 한 숫자·단위를 다루기 좋게 다듬는다: "십오 에이 십이 미터" → "15 에이 12 미터" */
+  function normalizeSpeech(raw) {
+    var t = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    t = t.replace(/에프\s*에프/g, 'FF').replace(/에프\s*이/g, 'FE').replace(/씨\s*에프/g, 'CF');
+    // 소수: "1 점 6", "일 점 육" → 1.6
+    t = t.replace(/([0-9]+|[영공일이삼사오육칠팔구십]+)\s*(?:점|쩜)\s*([0-9]+|[영공일이삼사오육칠팔구십]+)/g,
+      function (m, a, b) {
+        var x = /^[0-9]+$/.test(a) ? a : koNumeral(a);
+        var y = /^[0-9]+$/.test(b) ? b : koNumeral(b);
+        if (x === null || y === null) return m;
+        return x + '.' + y;
+      });
+    // 붙여 쓴 고유수사 + 단위: "한개", "두구"
+    t = t.replace(/(하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉|열)(?=(?:개|구|미터|메터|메타)(?![가-힣]))/g,
+      function (m) { return String(NATIVE_NUM[m]); });
+    // 띄어 쓴 수사
+    t = t.split(' ').map(function (w) {
+      var m = w.match(/^([영공일이삼사오육칠팔구십백]+)([,.;:!?~]*)$/);
+      if (m) { var v = koNumeral(m[1]); return String(v) + m[2]; }
+      var m2 = w.match(/^([가-힣]+)([,.;:!?~]*)$/);
+      if (m2 && NATIVE_NUM[m2[1]] && m2[2]) return String(NATIVE_NUM[m2[1]]) + m2[2];
+      if (m2 && NATIVE_NUM[m2[1]]) return String(NATIVE_NUM[m2[1]]);
+      return w;
+    }).join(' ');
+    // "적입니다" → "적"
+    t = t.replace(/(부적합|부적|불량|미설치|적합|양호|정상|적|부)\s*(?:입니다|이에요|예요|이요|인데요|인데|이고|이며|이고요|인걸요)/g, '$1 ');
+    return t;
+  }
+
+  /* 점검결과 항목을 가리키는 말 (기호 가~파 + 핵심 낱말) */
+  var ITEM_KEYS = [
+    ['가', ['가스누출', '가스 누출', '누출검사', '누설검사', '누출', '누설']],
+    ['나', ['검사품', '합격표시', '합격 표시', '검사표시', '검사 표시', 'KS']],
+    ['다', ['중간밸브', '중간 밸브', '퓨즈콕', '휴즈콕', '상자콕', '안전장치']],
+    ['라', ['호스밴드', '호스 밴드', '티형', 'T형', '호스']],
+    ['마', ['목욕탕', '화장실', '연소기']],
+    ['바', ['전용보일러실', '보일러실', '전용 보일러실']],
+    ['사', ['배기통', '성능인증', '성능 인증']],
+    ['아', ['이탈', '배기통 연결']],
+    ['자', ['용기', '옥내설치', '옥내 설치', '보관']],
+    ['차', ['압력조정기', '압력 조정기', '배관']],
+    ['카', ['일산화탄소', '경보기', 'CO']],
+    ['타', ['그 밖', '그밖', '기타']],
+    ['파', ['권장사용기간', '권장 사용기간', '사용기간', '사용 기간', '교체시기']]
+  ];
+
+  function findItemCode(before) {
+    var s = ' ' + String(before || '').replace(/\s+/g, ' ');
+    var best = null, bestIdx = -1;
+    // 1) 항목 기호 (가~파)가 마지막에 있으면 그것을 우선
+    var reCode = /(?:^|[\s,.·])([가나다라마바사아자차카타파])(?=$|[\s,.·]|(?:항목|번|은|는|이|가|도|의))/g, m;
+    while ((m = reCode.exec(s))) {
+      var at = m.index + m[0].length - 1;
+      if (at >= bestIdx) { bestIdx = at; best = m[1]; }
+    }
+    // 2) 핵심 낱말 — 판정 말에 가장 가까이 나온 것
+    ITEM_KEYS.forEach(function (pair) {
+      pair[1].forEach(function (kw) {
+        var k = s.lastIndexOf(kw);
+        if (k < 0) return;
+        var end = k + kw.length - 1;
+        if (end >= bestIdx) { bestIdx = end; best = pair[0]; }
+      });
+    });
+    return best;
+  }
+
+  function normName(s) {
+    return String(s || '').toLowerCase().replace(/[\s·.,()\-:;!?'"~]/g, '');
+  }
+
+  function bigramsOf(s) {
+    var out = {}, i;
+    for (i = 0; i < s.length - 1; i++) out[s.substr(i, 2)] = (out[s.substr(i, 2)] || 0) + 1;
+    return out;
+  }
+  function diceScore(a, b) {
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    var A = bigramsOf(a), B = bigramsOf(b), inter = 0, n = 0, k;
+    for (k in A) { n += A[k]; if (B[k]) inter += Math.min(A[k], B[k]); }
+    for (k in B) n += B[k];
+    return n ? (2 * inter) / n : 0;
+  }
+
+  /* 거래처 이름 부분/유사 일치. 비슷한 후보가 둘 이상이면 고르지 않고 알려 준다. */
+  function matchCustomer(text, customers) {
+    var res = { best: null, ties: [] };
+    if (!customers || !customers.length) return res;
+    var flat = normName(text);
+    var scored = [];
+    customers.forEach(function (c) {
+      var nm = normName(c.name);
+      if (nm.length < 2 || !flat) return;
+      var score = 0;
+      if (flat.indexOf(nm) >= 0) score = 100 + nm.length;
+      else if (nm.length >= 3) {
+        for (var len = Math.max(3, nm.length - 2); len <= nm.length + 1; len++) {
+          for (var i = 0; i + len <= flat.length; i++) {
+            var win = flat.substr(i, len);
+            if (nm.indexOf(win) === 0) { score = Math.max(score, 0.96); continue; }
+            var d = diceScore(win, nm);
+            if (d > score) score = d;
+          }
+        }
+      }
+      if (score >= 0.8) scored.push({ c: c, score: score });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    if (!scored.length) return res;
+    // 이름이 그대로 들어 있으면 그것으로 확정
+    if (scored[0].score >= 100) { res.best = scored[0].c; return res; }
+    // 비슷한 곳이 둘 이상이면 함부로 고르지 않고 후보를 알린다
+    if (scored.length > 1 && scored[0].score - scored[1].score < 0.05) {
+      res.ties = scored.filter(function (x) { return scored[0].score - x.score < 0.05; })
+        .map(function (x) { return x.c; });
+      return res;
+    }
+    res.best = scored[0].c;
+    return res;
+  }
+
+  function cleanSection(s) {
+    return String(s || '')
+      .replace(/^[\s:：,.;\-–]+/, '')
+      .replace(/(?:입니다|이에요|예요|이요|라고\s*합니다)\s*$/, '')
+      .replace(/[\s,.;\-–]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * 말한 문장 → 채울 값
+   * @returns {{text:string, customer:object|null, customerTies:Array, facility:Object,
+   *            verdicts:Object, allGood:boolean, allBad:boolean, improve:string, replace:string}}
+   */
+  function parseVoiceInspection(rawText, customers) {
+    var t = normalizeSpeech(rawText);
+    var plan = {
+      text: String(rawText || ''), customer: null, customerTies: [], facility: {},
+      verdicts: {}, allGood: false, allBad: false, improve: '', replace: ''
+    };
+    if (!t) return plan;
+
+    /* 1) 개선통지 · 교체권장 문구를 먼저 떼어 낸다 (판정 낱말 오인 방지) */
+    var RE_REPLACE = /(?:가스\s*용품\s*)?교체\s*권장\s*(?:사항)?\s*(?:은|는|이|가|으로|로)?\s*[:：]?\s*([\s\S]*)$/;
+    var RE_IMPROVE = /(?:개선\s*통지\s*(?:사항)?|개선\s*사항)\s*(?:은|는|이|가|으로|로)?\s*[:：]?\s*([\s\S]*?)(?=(?:가스\s*용품\s*)?교체\s*권장|$)/;
+    var mRep = RE_REPLACE.exec(t);
+    var mImp = RE_IMPROVE.exec(t);
+    if (mRep) {
+      var rep = cleanSection(mRep[1]);
+      if (rep && !/^(없|없음|없습니다|없어요|없어)/.test(rep)) plan.replace = rep;
+    }
+    if (mImp) {
+      var imp = cleanSection(mImp[1]);
+      if (imp && !/^(없|없음|없습니다|없어요|없어)/.test(imp)) plan.improve = imp;
+    }
+    var core = t;
+    if (mRep) core = core.replace(mRep[0], ' ');
+    if (mImp) core = core.replace(mImp[0], ' ');
+
+    /* 2) 거래처 */
+    var cm = matchCustomer(core, customers);
+    plan.customer = cm.best;
+    plan.customerTies = cm.ties;
+
+    /* 3) 시설현황 */
+    var fac = plan.facility;
+    function setF(id, v) {
+      if (v === '' || v === null || v === undefined) return;
+      fac[id] = String(v);
+    }
+
+    function pipePair(name) {
+      var m;
+      m = core.match(new RegExp(name + '\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*(?:A|a|에이|아|암|엠)?\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*(?:m|M|미터|메터|메타|미티)?'));
+      if (m) return [m[1], m[2]];
+      m = core.match(new RegExp(name + '\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*(?:A|a|에이|아|암|엠)'));
+      if (m) return [m[1], ''];
+      m = core.match(new RegExp(name + '\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*(?:m|M|미터|메터|메타|미티)'));
+      if (m) return ['', m[1]];
+      m = core.match(new RegExp(name + '\\s*(\\d{1,3})'));
+      if (m && /^(10|13|15|20|25|32|40|50|65|80)$/.test(m[1])) return [m[1], ''];
+      return null;
+    }
+    var pp = pipePair('강관');
+    if (pp) { setF('pSteelA', pp[0]); setF('pSteelM', pp[1]); }
+    var pc = pipePair('동관');
+    if (pc) { setF('pCuA', pc[0]); setF('pCuM', pc[1]); }
+
+    var m;
+    m = core.match(/볼\s*밸브\s*(\d{1,3})\s*(?:개|ea|EA)?/);
+    if (m) setF('vBall', m[1]);
+    m = core.match(/[퓨휴]\s*즈\s*콕\s*(?:크)?\s*(\d{1,3})/);
+    if (m) setF('vFuse', m[1]);
+    m = core.match(/호스\s*콕\s*(\d{1,3})/);
+    if (m) setF('vHose', m[1]);
+
+    // 호스 길이 (호스콕 언급은 빼고 본다)
+    var hoseSrc = core.replace(/호스\s*콕\s*\d{1,3}/g, ' ');
+    m = hoseSrc.match(/호스\s*(\d{1,3}(?:\.\d+)?)\s*(?:m|M|미터|메터|메타|미티)?/);
+    if (m) setF('pHoseM', m[1]);
+
+    // 레인지
+    var reRange = /([23])\s*구\s*(?:가스\s*)?레인지\s*(\d{1,2})?/g, mr;
+    while ((mr = reRange.exec(core))) setF(mr[1] === '2' ? 'r2' : 'r3', mr[2] || '1');
+    var reRange2 = /(?:가스\s*)?레인지\s*([23])\s*구\s*(\d{1,2})?/g, mr2;
+    while ((mr2 = reRange2.exec(core))) setF(mr2[1] === '2' ? 'r2' : 'r3', mr2[2] || '1');
+    m = core.match(/(?:오븐\s*레인지|오븐렌지)\s*(\d{1,2})?/);
+    if (m) setF('rOven', m[1] || '1');
+
+    // 보일러 · 온수기 : 낱말 구간을 잘라 형식·위치·가스소비량·시공자를 본다
+    var SEG_STOP = /(?:온수기|레인지|오븐|볼\s*밸브|[퓨휴]\s*즈\s*콕|호스\s*콕|강관|동관|호스\s*\d|전체|모두|전부|다\s*적|개선|교체\s*권장|점검\s*결과|가스\s*누출|경보기|배기통|압력\s*조정기|용기|그\s*밖)/;
+    function segmentOf(wordRe) {
+      var sm = wordRe.exec(core);
+      if (!sm) return null;
+      var rest = core.slice(sm.index + sm[0].length);
+      var st = SEG_STOP.exec(rest);
+      return st ? rest.slice(0, st.index) : rest;
+    }
+    var bSeg = segmentOf(/보일러/);
+    if (bSeg !== null) {
+      var bt = bSeg.match(/(FF|FE|CF)/i);
+      if (bt) setF('bType', bt[1].toUpperCase());
+      var bp = bSeg.match(/(옥내|옥외|전용)/);
+      if (bp) setF('bPos', bp[1]);
+      var bg = bSeg.match(/(?:가스\s*소비량|소비량)\s*(\d+(?:\.\d+)?)/);
+      if (!bg) bg = bSeg.match(/(\d+\.\d+)/);
+      if (!bg) bg = bSeg.match(/(?:가스\s*소비량|소비량)\s*(\d+)/);
+      if (bg) setF('bGas', bg[1]);
+      var bb = bSeg.match(/시공자\s*([가-힣A-Za-z0-9&()]+)/);
+      if (bb) setF('bBy', bb[1]);
+    }
+    var hSeg = segmentOf(/온수기/);
+    if (hSeg !== null) {
+      var ht = hSeg.match(/(FF|FE|CF)/i);
+      if (ht) setF('hType', ht[1].toUpperCase());
+      var hp = hSeg.match(/(옥내|옥외)/);
+      if (hp) setF('hPos', hp[1]);
+      var hg = hSeg.match(/(?:가스\s*소비량|소비량)\s*(\d+(?:\.\d+)?)/);
+      if (!hg) hg = hSeg.match(/(\d+\.\d+)/);
+      if (!hg) hg = hSeg.match(/(?:가스\s*소비량|소비량)\s*(\d+)/);
+      if (hg) setF('hGas', hg[1]);
+      var hb = hSeg.match(/시공자\s*([가-힣A-Za-z0-9&()]+)/);
+      if (hb) setF('hBy', hb[1]);
+    }
+
+    /* 4) 점검결과 */
+    var judgeCore = core;
+    // "전체 적", "모두 적합", "다 적" 같은 통째 판정
+    var reGlobal = /(전체|전부|모두|모든|다|전\s*항목)\s*(?:항목\s*)?(?:를|을|은|는|이|가|도)?\s*(?:전부\s*)?(부적합|부적|불량|적합|적|양호|정상)/;
+    var g = reGlobal.exec(judgeCore);
+    if (g) {
+      var lead = g[1];
+      // "다 적"은 보통 '모두 적'이지만, 앞에서 다른 항목(가·나·라…)을 따로 말했다면 항목 '다'로 본다
+      if (lead === '다') {
+        var pre = judgeCore.slice(0, g.index);
+        if (/(?:^|[\s,.·])([가나라마바사아자차카타파])(?=$|[\s,.·]|(?:항목|번|은|는|이|가))/.test(pre)) g = null;
+      }
+    }
+    if (g) {
+      if (/^부/.test(g[2])) plan.allBad = true; else plan.allGood = true;
+      judgeCore = judgeCore.replace(reGlobal, function (mm) { return new Array(mm.length + 1).join(' '); });
+    }
+    var reJ = /(부적합|부적|불량|미설치|미비|이상\s*없음|이상\s*없|문제\s*없음|문제\s*없|적합|양호|정상|적|부)(?=$|[\s,.·;:!?~]|(?:입니다|이에요|예요|이요|이고|이며|인데|지요|죠))/g, jm;
+    while ((jm = reJ.exec(judgeCore))) {
+      var before = judgeCore.slice(Math.max(0, jm.index - 30), jm.index);
+      var code = findItemCode(before);
+      if (!code) continue;
+      plan.verdicts[code] = /^(부적합|부적|불량|미설치|미비|부)$/.test(jm[1]) ? '부' : '적';
+    }
+
+    return plan;
+  }
+
+  /* ── 음성으로 채운 값 적용 ─────────────────────────────────────── */
+  function facilityTags(f) {
+    var out = [];
+    if (!f) return out;
+    function add(k, label, unit) { if (f[k]) out.push(label + ' ' + f[k] + (unit || '')); }
+    add('pSteelA', '강관', 'A'); add('pSteelM', '강관', 'm');
+    add('pCuA', '동관', 'A'); add('pCuM', '동관', 'm'); add('pHoseM', '호스', 'm');
+    add('vBall', '볼밸브', '개'); add('vFuse', '퓨즈콕', '개'); add('vHose', '호스콕', '개');
+    add('r2', '2구 레인지', '개'); add('r3', '3구 레인지', '개'); add('rOven', '오븐레인지', '개');
+    if (f.bType) out.push('보일러 ' + f.bType);
+    if (f.bPos) out.push('보일러 ' + f.bPos);
+    add('bGas', '가스소비량', 'kg/h');
+    if (f.bBy) out.push('시공자 ' + f.bBy);
+    if (f.hType) out.push('온수기 ' + f.hType);
+    if (f.hPos) out.push('온수기 ' + f.hPos);
+    add('hGas', '온수기 가스소비량', 'kg/h');
+    if (f.hBy) out.push('시공자 ' + f.hBy);
+    return out;
+  }
+
+  function planTags(plan) {
+    var tags = [];
+    if (plan.customer) tags.push({ t: '거래처 ' + plan.customer.name, k: '' });
+    if (plan.customerTies && plan.customerTies.length) {
+      tags.push({ t: '거래처 확인 필요: ' + plan.customerTies.slice(0, 3).map(function (c) { return c.name; }).join(' / '), k: 'warn' });
+    }
+    facilityTags(plan.facility).forEach(function (s) { tags.push({ t: s, k: '' }); });
+    if (plan.allGood) tags.push({ t: '판정 전체 적', k: '' });
+    if (plan.allBad) tags.push({ t: '판정 전체 부', k: 'bad' });
+    Object.keys(plan.verdicts).forEach(function (c) {
+      tags.push({ t: c + ' ' + plan.verdicts[c], k: plan.verdicts[c] === '부' ? 'bad' : '' });
+    });
+    if (plan.improve) tags.push({ t: '개선통지: ' + plan.improve, k: '' });
+    if (plan.replace) tags.push({ t: '교체권장: ' + plan.replace, k: '' });
+    return tags;
+  }
+
+  function applyVoicePlan(plan) {
+    var touched = 0;
+    if (plan.customer) {
+      var c = plan.customer;
+      state.custCode = c.code || '';
+      $('#cusName').value = c.name || '';
+      $('#cusAddr').value = c.address || '';
+      $('#cusTel').value = c.phone || '';
+      $('#custClear').hidden = false;
+      $('#finderHint').textContent = c.name + ' · ' + (c.address || '주소 없음');
+      touched++;
+    }
+    Object.keys(plan.facility).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.value = plan.facility[id];
+      touched++;
+    });
+    var anyV = plan.allGood || plan.allBad || Object.keys(plan.verdicts).length;
+    if (anyV) {
+      if (plan.allGood) ITEMS.forEach(function (it) { state.verdicts[it.code] = '적'; });
+      if (plan.allBad) ITEMS.forEach(function (it) { state.verdicts[it.code] = '부'; });
+      Object.keys(plan.verdicts).forEach(function (c) { state.verdicts[c] = plan.verdicts[c]; });
+      paintVerdicts();
+      touched++;
+    }
+    // 문구는 말하는 중에 계속 길어지므로, 세션을 시작할 때의 원래 글에 최신 문장을 붙인다
+    if (plan.improve) {
+      var baseI = voice.baseSet ? voice.baseImprove : $('#improve').value.trim();
+      $('#improve').value = baseI ? baseI + '\n' + plan.improve : plan.improve;
+      syncMirrors();
+      touched++;
+    }
+    if (plan.replace) {
+      var baseR = voice.baseSet ? voice.baseReplace : $('#replace').value.trim();
+      $('#replace').value = baseR ? baseR + '\n' + plan.replace : plan.replace;
+      syncMirrors();
+      touched++;
+    }
+    if (touched) { updateHeader(); markDirty(); }
+    return touched;
+  }
+
+  /* ── 음성 인식 세션 ───────────────────────────────────────────── */
+  var voice = { rec: null, listening: false, supported: false, finalText: '', plan: null, closing: false,
+    baseSet: false, baseImprove: '', baseReplace: '', restarts: 0 };
+
+  function voiceCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
+
+  function setMicState(on) {
+    var b = $('#btnMic');
+    if (!b) return;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    var s = $('#micState');
+    if (s) s.textContent = on ? '듣는 중 · 다시 누르면 멈춥니다' : '거래처·시설·판정을 말로 채웁니다';
+  }
+
+  function voicePanel(open) {
+    var p = $('#voicePanel');
+    if (!p) return;
+    p.hidden = !open;
+    document.body.classList.toggle('voice-on', !!open);
+  }
+
+  function renderVoiceLog(plan) {
+    var box = $('#voiceLog');
+    if (!box) return;
+    var tags = plan ? planTags(plan) : [];
+    if (!tags.length) {
+      box.innerHTML = '<span class="none">아직 알아들은 항목이 없습니다. 예: “전체 적”, “카 부”, “강관 15A 12미터”</span>';
+      return;
+    }
+    box.innerHTML = tags.map(function (x) {
+      return '<span class="tag ' + (x.k || '') + '">' + esc(x.t) + '</span>';
+    }).join('');
+  }
+
+  function voiceNote(msg, bad) {
+    var live = $('#voiceLive');
+    if (!live) return;
+    live.innerHTML = '<span class="said">' + esc(msg) + '</span>';
+    if (bad) live.style.color = '#ffb4ad'; else live.style.color = '';
+  }
+
+  function voiceIdleUI(stopped) {
+    var dot = $('#vdot');
+    if (dot) dot.classList.add('idle');
+    var title = $('#voiceTitle');
+    if (title) title.textContent = stopped ? '음성 입력 완료' : '음성 입력';
+    var hint = $('#voiceHint');
+    if (hint) hint.textContent = stopped ? '채운 내용을 확인하세요' : '';
+    $('#voiceStop').hidden = true;
+    $('#voiceAgain').hidden = false;
+    $('#voiceOk').hidden = false;
+  }
+
+  function startVoice() {
+    var Ctor = voiceCtor();
+    if (!Ctor) {
+      toast('이 브라우저는 음성 입력을 지원하지 않습니다 · 크롬에서 열어 주세요');
+      return;
+    }
+    if (voice.listening) return;
+    voice.finalText = '';
+    voice.plan = null;
+    voice.closing = false;
+    voice.restarts = 0;
+    voice.baseSet = true;
+    voice.baseImprove = $('#improve').value.trim();
+    voice.baseReplace = $('#replace').value.trim();
+    voicePanel(true);
+    $('#voiceLive').textContent = '말씀해 주세요…';
+    $('#voiceLive').style.color = '';
+    $('#voiceLog').innerHTML = '';
+    $('#vdot').classList.remove('idle');
+    $('#voiceTitle').textContent = '듣고 있습니다';
+    $('#voiceHint').textContent = '다시 누르면 멈춥니다';
+    $('#voiceTip').textContent = '예: “전체 적”, “카 부”, “강관 15A 12미터”, “보일러 FE 옥내 1.6”, “퓨즈콕 2개”';
+    $('#voiceStop').hidden = false;
+    $('#voiceAgain').hidden = true;
+    $('#voiceOk').hidden = true;
+
+    var rec = new Ctor();
+    rec.lang = 'ko-KR';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = function (e) {
+      var interim = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var r = e.results[i];
+        if (r.isFinal) voice.finalText = (voice.finalText + ' ' + r[0].transcript).replace(/\s+/g, ' ').trim();
+        else interim += r[0].transcript;
+      }
+      var heard = (voice.finalText + ' ' + interim).replace(/\s+/g, ' ').trim();
+      if (interim || voice.finalText) {
+        $('#voiceLive').innerHTML = '<span class="said">' + esc(heard.slice(-140)) + '</span>';
+        $('#voiceLive').style.color = '';
+      }
+      if (interim && voice.finalText) {
+        // 말하는 중 미리보기 (양식에는 아직 넣지 않음)
+        var preview = parseVoiceInspection(voice.finalText + ' ' + interim, state.customers);
+        if (planTags(preview).length) renderVoiceLog(preview);
+      }
+      if (voice.finalText) {
+        var plan = parseVoiceInspection(voice.finalText, state.customers);
+        voice.plan = plan;
+        applyVoicePlan(plan);
+        renderVoiceLog(plan);
+      }
+    };
+
+    rec.onerror = function (ev) {
+      var err = (ev && ev.error) || '';
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        voice.listening = false;
+        setMicState(false);
+        voiceIdleUI(true);
+        voiceNote('마이크 사용이 허용되지 않았습니다. 주소창 옆 자물쇠(또는 ⋮) → 사이트 설정에서 마이크를 허용으로 바꾼 뒤 “다시 말하기”를 눌러 주세요.', true);
+      } else if (err === 'audio-capture') {
+        voice.listening = false;
+        setMicState(false);
+        voiceIdleUI(true);
+        voiceNote('마이크를 찾지 못했습니다. 마이크가 꽂혀 있는지(또는 폰 설정에서 마이크 권한)를 확인해 주세요.', true);
+      } else if (err === 'network') {
+        voice.listening = false;
+        setMicState(false);
+        voiceIdleUI(true);
+        voiceNote('음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.', true);
+      } else if (err === 'no-speech') {
+        if (voice.listening) voiceNote('아직 말소리가 들리지 않습니다. 마이크 가까이에서 다시 말씀해 주세요.');
+      }
+      // 'aborted' 등은 무시
+    };
+
+    rec.onend = function () {
+      if (!voice.listening) return;
+      // 조용해서 스스로 끝난 경우: 계속 듣는다 (너무 여러 번 끊기면 그만둔다)
+      voice.restarts++;
+      if (voice.restarts > 40) { stopVoice(); return; }
+      try { rec.start(); }
+      catch (e) { setTimeout(function () { if (voice.listening) { try { rec.start(); } catch (e2) { stopVoice(); } } }, 350); }
+    };
+
+    voice.rec = rec;
+    voice.listening = true;
+    setMicState(true);
+    try { rec.start(); }
+    catch (e) {
+      voice.listening = false;
+      setMicState(false);
+      voiceIdleUI(true);
+      voiceNote('음성 입력을 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요.', true);
+    }
+  }
+
+  function stopVoice() {
+    voice.listening = false;
+    setMicState(false);
+    if (voice.rec) { try { voice.rec.stop(); } catch (e) {} }
+    voiceIdleUI(true);
+    if (voice.finalText) {
+      var plan = parseVoiceInspection(voice.finalText, state.customers);
+      voice.plan = plan;
+      renderVoiceLog(plan);
+      var n = planTags(plan).length;
+      $('#voiceLive').innerHTML = '<span class="said">들은 말: ' + esc(voice.finalText.slice(-140)) + '</span>';
+      $('#voiceLive').style.color = '';
+      $('#voiceHint').textContent = n ? n + '개 항목 채움 · 직접 고칠 수 있습니다' : '채운 항목이 없습니다';
+      $('#voiceTip').textContent = n
+        ? '채운 내용은 그대로 두거나 직접 고쳐도 됩니다. 서명하고 저장하세요.'
+        : '예: “전체 적”, “카 부”, “강관 15A 12미터”, “퓨즈콕 2개”';
+    } else {
+      $('#voiceLive').textContent = '들은 말이 없습니다.';
+      $('#voiceLog').innerHTML = '<span class="none">마이크 가까이에서 또렷하게 말씀해 주세요.</span>';
+    }
+  }
+
+  function closeVoice() {
+    if (voice.listening) stopVoice();
+    voicePanel(false);
+    voice.baseSet = false;
+  }
+
+  function initVoice() {
+    var btn = $('#btnMic');
+    if (!btn) return;
+    voice.supported = !!voiceCtor();
+    if (!voice.supported) {
+      btn.classList.add('unsupported');
+      btn.setAttribute('aria-disabled', 'true');
+      $('#micState').textContent = '이 브라우저는 음성 입력을 지원하지 않습니다';
+      btn.addEventListener('click', function () {
+        toast('이 브라우저는 음성 입력을 지원하지 않습니다 · 크롬(안드로이드)이나 엣지에서 열어 주세요');
+      });
+      return;
+    }
+    btn.addEventListener('click', function () {
+      if (voice.listening) stopVoice(); else startVoice();
+    });
+    $('#voiceStop').addEventListener('click', stopVoice);
+    $('#voiceClose').addEventListener('click', closeVoice);
+    $('#voiceOk').addEventListener('click', closeVoice);
+    $('#voiceAgain').addEventListener('click', function () { startVoice(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('#voicePanel').hidden) closeVoice();
+    });
+  }
+
+  /* 테스트·자체 점검용 */
+  window.__inspection = {
+    parseVoiceInspection: parseVoiceInspection,
+    normalizeSpeech: normalizeSpeech,
+    applyVoicePlan: applyVoicePlan,
+    facilityTags: facilityTags,
+    planTags: planTags,
+    ITEMS: ITEMS,
+    state: state
+  };
 
   /* ── 초기화 ───────────────────────────────────────────────────── */
   function bind() {
@@ -886,6 +1526,14 @@
     var ja = Object.keys(state.verdicts).filter(function (k) { return state.verdicts[k] === '적'; }).length;
     out.push('전체 적 채우기: ' + ja + '/' + ITEMS.length);
 
+    try {
+      var demo = parseVoiceInspection('서원산장 강관 15A 12미터 볼밸브 2개 퓨즈콕 2개 보일러 FE 옥내 1.6 전체 적 카 부 개선통지 호스 교체 필요', state.customers);
+      out.push('음성 파서: ' + JSON.stringify({
+        cust: demo.customer && demo.customer.name, fac: demo.facility,
+        allGood: demo.allGood, verdicts: demo.verdicts, improve: demo.improve
+      }));
+    } catch (e) { out.push('음성 파서 오류: ' + e.message); }
+
     out.push('errors: ' + (errs.length ? errs.join(' | ') : 'none'));
     var box = $('#selftestOut');
     box.hidden = false;
@@ -915,8 +1563,11 @@
     $('#fDate').value = todayISO();
     renderResults();
     bind();
+    initVoice();
     loadCustomers();
     state.records = loadRecords();
+    state.pendingCode = urlParam('code');
+    applyPendingCode();
     updateHeader();
     updateDatePrint();
     syncMirrors();
