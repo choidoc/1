@@ -682,7 +682,19 @@
     }
 
     // 이 폰에서 방금 남긴 수금 건을 시트 내역과 합쳐 최근 순으로
+    // (이미 시트에 올라간 건은 같은 날짜·금액으로 보여 두 번 나오지 않게 걷어낸다)
+    var remoteCount = {};
+    (tx || []).forEach(function (t) {
+      if (String(t.type) !== '수금') return;
+      var k = String(t.date) + '|' + Number(t.amount);
+      remoteCount[k] = (remoteCount[k] || 0) + 1;
+    });
     var localTx = state.collections.filter(function (x) { return String(x.code) === String(c.code); })
+      .filter(function (x) {
+        var k = String(x.date) + '|' + Number(x.amount);
+        if (remoteCount[k]) { remoteCount[k]--; return false; }
+        return true;
+      })
       .map(function (x) {
         return {
           date: x.date, type: '수금', item: '수금', spec: '', amount: x.amount,
@@ -825,6 +837,7 @@
         html += '<div class="log-item"><div class="log-dot' + (isCol ? ' money' : '') + '">' + (isCol ? '₩' : '↑') + '</div><div class="log-body">' +
           '<div class="log-name">' + esc(p.name || '') + '</div>' +
           '<div class="log-line">' + line + '</div>' +
+          (o.error ? '<div class="log-memo">시트: ' + esc(o.error) + '</div>' : '') +
           '</div><span class="state-tag">대기</span></div>';
       });
       html += '</div>';
@@ -977,7 +990,7 @@
     if (!pending.length) return Promise.resolve();
 
     var chain = Promise.resolve();
-    var sent = 0;
+    var sent = 0, failed = 0, firstError = '';
     pending.forEach(function (o) {
       chain = chain.then(function () {
         return apiPost(o.payload).then(function (r) {
@@ -989,8 +1002,10 @@
               if (i >= 0) state.customers[i] = r.customer;
             }
           } else {
-            o.status = 'error';
+            // 시트가 거절한 기록도 지우지 않고 '대기'로 남겨, 앱 스크립트를 새 버전으로 배포한 뒤 다시 올라가게 한다
+            o.status = 'pending';
             o.error = (r && r.error) || '시트 응답 오류';
+            failed++;
           }
         }).catch(function (e) {
           o.error = String(e && e.message || e);
@@ -1007,8 +1022,11 @@
         toast(sent + '건을 시트에 올렸습니다', 'ok');
         renderChips(); renderList();
       }
-      var left = state.outbox.filter(function (o) { return o.status === 'pending'; }).length;
-      if (left) toast('시트에 못 올린 기록이 ' + left + '건 있습니다', 'warn');
+      var left = state.outbox.filter(function (o) { return o.status === 'pending'; });
+      if (left.length) {
+        var why = (left[0] && left[0].error) ? ' · ' + left[0].error : '';
+        toast('시트에 못 올린 기록이 ' + left.length + '건 있습니다' + why, 'warn');
+      }
     });
   }
 
