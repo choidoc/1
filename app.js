@@ -9,7 +9,25 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.1';
+
+  /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
+     사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
+  var MONTHLY_ORDER = [
+    '71', '69', '1', '2', '3', '76', '78', '68', '200', '33', '4', '46',
+    '165', '173', '166', '167', '14', '47', '49', '199', '11', '50', '25', '109',
+    '145', '9', '5', '29', '28', '128', '122', '106', '12', '6', '59', '60',
+    '56', '57', '212', '168', '61', '164', '154', '188', '38', '66', '67', '35',
+    '121', '37', '63', '64', '85', '211', '75', '27', '144', '127', '135', '108',
+    '217', '42', '36', '48', '62', '210', '98', '224'
+  ];
+  var MONTHLY_RANK = {};
+  MONTHLY_ORDER.forEach(function (code, i) { MONTHLY_RANK[code] = i + 1; });
+
+  function monthlyRank(c) {
+    var r = MONTHLY_RANK[String(c && c.code != null ? c.code : '')];
+    return r == null ? MONTHLY_ORDER.length + 1 : r;
+  }
 
   var state = {
     customers: [],
@@ -251,6 +269,12 @@
         if (sa !== sb) return sa - sb;
         var ka = a.kind === '매달' ? 0 : 1, kb = b.kind === '매달' ? 0 : 1;
         if (ka !== kb) return ka - kb;
+        if (ka === 0) {
+          /* 매달은 종이 검침표 사진 순서(1~68번) 고정. 목록에 없는 매달 거래처는 뒤로 */
+          var ra = monthlyRank(a), rb = monthlyRank(b);
+          if (ra !== rb) return ra - rb;
+          return a.name.localeCompare(b.name, 'ko');
+        }
         var da = dueInfo(a).days, db = dueInfo(b).days;
         if (da === null && db === null) return a.name.localeCompare(b.name, 'ko');
         if (da === null) return 1;
