@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.4';
+  var VERSION = '1.4.6';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -43,6 +43,7 @@
     checkCode: null,
     check: null,
     detailCode: null,
+    stopCode: null,
     collectCode: null,
     collect: null,
     visitDate: ''          // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
@@ -291,7 +292,8 @@
   }
 
   function filtered() {
-    var arr = state.customers.filter(function (c) { return matches(c) && passesFilter(c); });
+    /* 거래중지 거래처는 이 폰에 남아 있어도 목록·검색에 띄우지 않는다 */
+    var arr = state.customers.filter(function (c) { return !isStopped(c) && matches(c) && passesFilter(c); });
     if (state.sort === 'route') {
       arr.sort(function (a, b) {
         var sa = isStopped(a) ? 2 : 0, sb = isStopped(b) ? 2 : 0;
@@ -432,13 +434,14 @@
   }
 
   function renderChips() {
-    var nAll = state.customers.length;
-    var nMonthly = state.customers.filter(function (c) { return c.kind === '매달'; }).length;
-    var nDue = state.customers.filter(function (c) {
-      if (isStopped(c)) return false;
+    /* 방금 거래중지한 곳도 이 폰에 잠시 남아 있을 수 있으므로 보이는 곳만 센다 */
+    var shown = visibleCustomers(state.customers);
+    var nAll = shown.length;
+    var nMonthly = shown.filter(function (c) { return c.kind === '매달'; }).length;
+    var nDue = shown.filter(function (c) {
       var d = dueInfo(c); return d.days === null || d.days >= DUE_DAYS;
     }).length;
-    var nUnpaid = state.customers.filter(function (c) { return Number(c.unpaid) > 0; }).length;
+    var nUnpaid = shown.filter(function (c) { return Number(c.unpaid) > 0; }).length;
     $('#nAll').textContent = nAll;
     $('#nMonthly').textContent = nMonthly;
     $('#nDue').textContent = nDue;
@@ -690,6 +693,69 @@
     }
   }
 
+  /* ------------------------------ 🚫 거래중지 ------------------------------ */
+
+  function openStop(code) {
+    var c = findCustomer(code);
+    if (!c || isStopped(c)) return;
+    state.stopCode = String(code);
+    var unpaid = Number(c.unpaid || 0);
+    $('#stopSub').textContent = '거래중지 확인';
+    $('#stopName').textContent = c.name + (c.address ? ' · ' + c.address : '');
+    $('#stopUnpaid').textContent = unpaid > 0
+      ? '남은 미수금 ' + fmtNum(unpaid) + '원 → 수금으로 정리해 0원'
+      : '남은 미수금 없음';
+    $('#stopUnpaid').className = 'stop-unpaid' + (unpaid > 0 ? ' has' : '');
+    openSheet('#stopSheet');
+  }
+
+  /* 확인을 누르면 폰에 먼저 반영하고(목록에서 바로 숨김) 시트로 보낸다 */
+  function doStop() {
+    var c = findCustomer(state.stopCode);
+    closeSheet('#stopSheet');
+    if (!c) return;
+    if (isStopped(c)) { toast('이미 거래중지된 거래처입니다', 'warn'); return; }
+
+    var date = todayISO();
+    var name = c.name;
+    var unpaid = Number(c.unpaid || 0);
+    if (unpaid > 0) {
+      // 미수금을 수금으로 돌려 0원으로 (시트의 saveCollection 과 같은 계산)
+      c.collected = Number(c.collected || 0) + unpaid;
+      c.unpaid = 0;
+      state.collections.unshift({
+        id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
+        createdAt: new Date().toISOString(),
+        date: date, code: String(c.code), name: name,
+        amount: unpaid, method: '거래중지', memo: '미수 정리'
+      });
+      addTxLocal(c.code, {
+        date: date, type: '수금', item: '수금', spec: '', qty: '', price: '',
+        amount: unpaid, memo: '거래중지 미수 정리'
+      });
+    }
+    c.note = c.note ? '거래중지 · ' + c.note : '거래중지';
+
+    state.outbox.push({
+      id: 'o' + Date.now() + Math.random().toString(36).slice(2, 7),
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      payload: { action: 'stopCustomer', code: String(c.code), name: name, date: date }
+    });
+    save();
+
+    closeSheet('#detailSheet');
+    renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
+
+    var doneText = name + ' 거래중지' + (unpaid > 0 ? ' · 미수금 ' + fmtNum(unpaid) + '원 정리' : '');
+    if (!state.meta.url) {
+      toast(doneText + ' (폰에만 저장)', 'warn');
+    } else {
+      toast(doneText, 'ok');
+      flushOutbox();
+    }
+  }
+
   function addTxLocal(code, tx) {
     var key = String(code);
     var list = state.txCache[key];
@@ -841,9 +907,19 @@
     html += row('거래처코드', c.code);
     html += '</div></div>';
 
+    // 화면 맨 하단 — 거래를 그만둔 곳을 정리하는 자리
+    if (!stopped) {
+      html += '<div class="stop-zone">' +
+        '<button class="btn danger" id="detailStop" type="button">🚫 거래중지</button>' +
+        '<div class="stop-help">거래를 그만둔 곳이면 누르세요. 남은 미수금은 수금으로 정리되어 0원이 되고, 목록·검색에서 숨겨집니다.</div>' +
+        '</div>';
+    }
+
     $('#detailBody').innerHTML = html;
     var dcol = $('#detailCollect');
     if (dcol) dcol.onclick = function () { openCollect(c.code); };
+    var dstop = $('#detailStop');
+    if (dstop) dstop.onclick = function () { openStop(c.code); };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     $('#detailTel').onclick = function () {
       if (!c.phone) return toast('연락처가 없습니다', 'warn');
@@ -1620,6 +1696,11 @@
 
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
+
+    // 🚫 거래중지 확인
+    $('#stopClose').addEventListener('click', function () { closeSheet('#stopSheet'); });
+    $('#stopCancel').addEventListener('click', function () { closeSheet('#stopSheet'); });
+    $('#stopConfirm').addEventListener('click', doStop);
 
     // 방문 기록 탭
     $('#visitPrev').addEventListener('click', function () { shiftVisitDate(-1); });

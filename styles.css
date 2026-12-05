@@ -1211,6 +1211,67 @@ button {
 }
 
 /* =====================================================================
+   🚫 거래중지
+   ===================================================================== */
+
+.stop-zone {
+  margin: 20px 0 4px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line-strong);
+}
+.stop-zone .btn {
+  width: 100%;
+  height: 48px;
+  font-size: 15px;
+}
+.stop-help {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+  text-align: center;
+  word-break: keep-all;
+}
+
+.stop-box {
+  background: #fff7f9;
+  border: 1px solid #f6cdd7;
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+}
+.stop-box .stop-name {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+  word-break: keep-all;
+}
+.stop-box .stop-unpaid {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.stop-box .stop-unpaid.has {
+  color: var(--danger);
+}
+.stop-warn {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text-2);
+  word-break: keep-all;
+}
+.stop-warn b {
+  color: var(--text);
+}
+.sheet-foot .btn.danger {
+  flex: 1.6;
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+/* =====================================================================
    💰 수금 기록
    ===================================================================== */
 

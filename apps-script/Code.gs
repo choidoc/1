@@ -27,7 +27,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.2.0';
+var VERSION = '1.2.1';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -83,6 +83,7 @@ function doPost(e) {
     try {
       if (action === 'createCheck') out = createCheck(body);
       else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
+      else if (action === 'stopCustomer') out = stopCustomer(body);
       else if (action === 'saveInspection') out = saveInspection(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
@@ -368,6 +369,98 @@ function saveCollection(body) {
     row: rowIndex,
     txRow: tx.getLastRow(),
     customer: updated
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  🚫 거래중지                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 거래중지 한 건
+ * body = { code, name, date }
+ * - 거래처현황 비고에 '거래중지'를 앞에 붙인다 (이미 있으면 그대로 둔다)
+ * - 남은 미수금이 있으면 누적수금에 더해 0원으로 정리하고
+ *   최근거래내역에 수금 1행('거래중지 미수 정리')을 남긴다
+ * - 행은 지우지 않는다. 앱은 비고를 보고 목록에서 숨긴다.
+ */
+function stopCustomer(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var acct = sh(CONFIG.customers);
+  var map = headerMap(acct);
+  var last = acct.getLastRow();
+  if (last < 2) throw new Error('거래처 장부가 비어 있습니다.');
+
+  var rows = acct.getRange(2, 1, last - 1, acct.getLastColumn()).getValues();
+  var rowIndex = -1, row = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][map['거래처코드']]).trim() === code) { rowIndex = i + 2; row = rows[i]; break; }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+
+  var name = String(body.name || row[map['거래처명']] || '');
+  var dateStr = fmtDate(body.date) || fmtDate(new Date());
+  var note = String(row[map['비고']] || '').trim();
+  var warnings = [];
+
+  // 이미 거래중지된 곳은 두 번 정리하지 않는다 (버튼을 두 번 눌러도 안전)
+  if (note.indexOf('거래중지') >= 0) {
+    SpreadsheetApp.flush();
+    var same = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
+    return { ok: true, version: VERSION, time: nowIso(), date: dateStr, cleared: 0,
+             already: true, row: rowIndex, customer: same, warnings: ['이미 거래중지된 거래처입니다'] };
+  }
+
+  // 1) 비고 — 기존 비고 앞에 붙인다
+  acct.getRange(rowIndex, map['비고'] + 1).setValue(note ? '거래중지 · ' + note : '거래중지');
+
+  // 2) 남은 미수금 정리
+  var unpaid = num(row[map['미수금']]);
+  var cleared = 0;
+  if (unpaid !== '' && Number(unpaid) > 0) {
+    cleared = Number(unpaid);
+    var before = num(row[map['누적수금']]);
+    var collected = Number(before === '' ? 0 : before) + cleared;
+    acct.getRange(rowIndex, map['누적수금'] + 1).setValue(collected);
+
+    // 미수금은 수식(=누적매출-누적수금)이면 두고, 숫자면 0으로
+    var unpaidCell = acct.getRange(rowIndex, map['미수금'] + 1);
+    if (!unpaidCell.getFormula()) unpaidCell.setValue(0);
+
+    // 3) 최근거래내역에 수금 1행 (saveCollection 과 같은 모양)
+    var tx = sh(CONFIG.transactions);
+    var tmap = headerMap(tx);
+    var width = Math.max(tx.getLastColumn(), 1);
+    var rec = new Array(width).fill('');
+    rec[tmap['일자']] = dateStr;
+    rec[tmap['거래처코드']] = code;
+    rec[tmap['거래처명']] = name;
+    rec[tmap['구분']] = '수금';
+    if (tmap['품목'] !== undefined) rec[tmap['품목']] = '수금';
+    if (tmap['금액'] !== undefined) rec[tmap['금액']] = cleared;
+    if (tmap['메모(검침 전~후)'] !== undefined) rec[tmap['메모(검침 전~후)']] = '거래중지 미수 정리';
+    else if (tmap['비고'] !== undefined) rec[tmap['비고']] = '거래중지 미수 정리';
+    tx.appendRow(rec);
+  }
+
+  SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
+  var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
+  var left = num(updated.unpaid);
+  if (left !== '' && Number(left) !== 0) {
+    warnings.push('미수금이 0원이 되지 않았습니다 (남은 금액 ' + left + ')');
+  }
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    date: dateStr,
+    cleared: cleared,
+    row: rowIndex,
+    txRow: cleared ? tx.getLastRow() : null,
+    customer: updated,
+    warnings: warnings
   };
 }
 
