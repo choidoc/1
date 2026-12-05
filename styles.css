@@ -727,7 +727,7 @@ button {
   border-top: 1px solid var(--line);
   padding-bottom: var(--safe-b);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .nav-btn {
@@ -1256,7 +1256,124 @@ button {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* ---------------- 방문 기록 탭 ---------------- */
+
+.visit-panel {
+  margin: 10px 12px 2px;
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  border: 1px solid #e8ecf4;
+  padding: 13px 14px 14px;
+}
+
+.visit-nav { display: flex; gap: 7px; }
+
+.vstep {
+  flex: 1;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: background .15s, color .15s;
+}
+
+.vstep:active { background: var(--surface-3); }
+.vstep svg { width: 15px; height: 15px; }
+.vstep.now { background: var(--brand-soft); border-color: var(--brand-soft-2); color: var(--brand-ink); }
+.vstep.now[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+.visit-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.visit-title .day { font-size: 24px; font-weight: 850; letter-spacing: -.035em; line-height: 1.2; }
+
+.visit-title .cnt {
+  font-size: 13.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visit-title .cnt.zero { background: var(--gray-soft); color: var(--text-2); }
+
+.visit-sub { font-size: 12.5px; color: var(--text-2); font-weight: 650; margin-top: 3px; letter-spacing: -.01em; }
+
+.visit-date {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.visit-date input {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vitem { align-items: flex-start; }
+.vitem .log-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vsrc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.vsrc svg { width: 12px; height: 12px; }
+
+.vtel {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  display: grid;
+  place-items: center;
+}
+.vtel:active { background: var(--brand-soft-2); }
+.vtel svg { width: 18px; height: 18px; }
+
+.visit-day-label {
+  padding: 16px 18px 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+
 @media (max-width: 380px) {
   .stat .v { font-size: 16px; }
   .stat .k { font-size: 10.5px; }
+  .visit-title .day { font-size: 21px; }
+  .nav-btn { font-size: 10px; }
 }

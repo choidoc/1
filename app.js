@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.2';
+  var VERSION = '1.4.4';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -44,7 +44,8 @@
     check: null,
     detailCode: null,
     collectCode: null,
-    collect: null
+    collect: null,
+    visitDate: ''          // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -55,7 +56,7 @@
       if (!raw) return false;
       var d = JSON.parse(raw);
       state.customers = visibleCustomers(d.customers || []);
-      state.checks = d.checks || [];
+      state.checks = sortChecksDesc((d.checks || []).map(normalizeCheck));
       state.collections = d.collections || [];
       state.outbox = d.outbox || [];
       state.meta = Object.assign(state.meta, d.meta || {});
@@ -100,12 +101,40 @@
 
   function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
 
+  /* 시트의 날짜 칸이 서식 없이 저장되면 46361 같은 엑셀 일련번호로 내려옵니다.
+     그런 값도 2026-12-05처럼 풀어 읽습니다. */
+  function fromExcelSerial(n) {
+    if (!isFinite(n) || n < 20000 || n > 80000) return null;
+    var d = new Date(Math.round((n - 25569) * 86400000));
+    if (isNaN(d.getTime())) return null;
+    return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+
   function parseDate(s) {
-    if (!s) return null;
-    var m = String(s).match(/(\d{4})[-.\/]\s?(\d{1,2})[-.\/]\s?(\d{1,2})/);
+    if (s === null || s === undefined || s === '') return null;
+    var t = String(s).trim();
+    if (/^\d{5}$/.test(t)) return fromExcelSerial(Number(t));
+    var m = t.match(/(\d{4})[-.\/]\s?(\d{1,2})[-.\/]\s?(\d{1,2})/);
     if (!m) return null;
     var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     return isNaN(d.getTime()) ? null : d;
+  }
+
+  /* 어떤 형태로 와도 날짜별로 묶을 수 있게 YYYY-MM-DD로 맞춥니다 */
+  function isoFromAny(s) {
+    var d = parseDate(s);
+    if (d) return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    return String(s == null ? '' : s).trim();
+  }
+
+  /* 최근 날짜가 위로 오도록 정렬 (같은 날짜는 들어온 순서 유지) */
+  function sortChecksDesc(list) {
+    return (list || []).map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) {
+      var da = parseDate(a.c.date), db = parseDate(b.c.date);
+      var ta = da ? da.getTime() : -Infinity, tb = db ? db.getTime() : -Infinity;
+      if (ta !== tb) return tb - ta;
+      return a.i - b.i;
+    }).map(function (x) { return x.c; });
   }
 
   function daysSince(s) {
@@ -548,6 +577,7 @@
     renderChips();
     renderList();
     renderLog();
+    renderVisit();
     renderSettings();
 
     if (!state.meta.url) {
@@ -836,8 +866,8 @@
   function renderLog() {
     var today = todayISO();
     var thisMonth = today.slice(0, 7);
-    $('#statToday').textContent = state.checks.filter(function (c) { return c.date === today; }).length;
-    $('#statMonth').textContent = state.checks.filter(function (c) { return String(c.date).slice(0, 7) === thisMonth; }).length;
+    $('#statToday').textContent = state.checks.filter(function (c) { return isoFromAny(c.date) === today; }).length;
+    $('#statMonth').textContent = state.checks.filter(function (c) { return isoFromAny(c.date).slice(0, 7) === thisMonth; }).length;
     var collectedToday = state.collections.filter(function (x) { return x.date === today; })
       .reduce(function (s, x) { return s + Number(x.amount || 0); }, 0);
     $('#statCollect').textContent = fmtMoney(collectedToday);
@@ -884,7 +914,7 @@
 
     var groups = {};
     state.checks.slice(0, 120).forEach(function (c) {
-      var d = c.date || '';
+      var d = isoFromAny(c.date || '');
       if (!groups[d]) groups[d] = [];
       groups[d].push(c);
     });
@@ -922,6 +952,107 @@
 
     $('#logList').innerHTML = html;
     $('#logSub').textContent = '체크 ' + state.checks.length + '건 · 수금 ' + state.collections.length + '건 · 최근 순';
+  }
+
+  /* ------------------------------ 방문 기록 탭 ------------------------------ */
+
+  function customerForCheck(c) {
+    var found = findCustomer(c.code);
+    if (found) return found;
+    var n = norm(c.name);
+    if (!n) return null;
+    for (var i = 0; i < state.customers.length; i++) {
+      if (norm(state.customers[i].name) === n) return state.customers[i];
+    }
+    return null;
+  }
+
+  function visitItems(date) {
+    return state.checks.filter(function (c) { return isoFromAny(c.date) === date; });
+  }
+
+  function setVisitDate(d) {
+    state.visitDate = isoFromAny(d) || todayISO();
+    renderVisit();
+  }
+
+  function shiftVisitDate(days) {
+    var base = parseDate(state.visitDate) || parseDate(todayISO());
+    base.setDate(base.getDate() + days);
+    setVisitDate(base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate()));
+  }
+
+  function renderVisit() {
+    var box = $('#visitList');
+    if (!box) return;
+
+    var today = todayISO();
+    var date = state.visitDate ? isoFromAny(state.visitDate) : today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = today;
+    state.visitDate = date;
+
+    var d = parseDate(date);
+    var items = visitItems(date);
+    var isToday = date === today;
+
+    $('#visitDate').value = date;
+    $('#visitDayName').textContent = isToday ? '오늘' : (d ? (d.getMonth() + 1) + '월 ' + d.getDate() + '일' : '—');
+    var cnt = $('#visitCount');
+    cnt.textContent = items.length + '곳';
+    cnt.classList.toggle('zero', items.length === 0);
+    $('#visitToday').setAttribute('aria-pressed', isToday ? 'true' : 'false');
+
+    var sub = d ? d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + weekdayKo(date) + ')' : '';
+    var fromToday = (d && parseDate(today)) ? Math.round((parseDate(today) - d) / 86400000) : 0;
+    if (fromToday > 0) sub += ' · ' + fromToday + '일 전';
+    else if (fromToday < 0) sub += ' · ' + (-fromToday) + '일 후';
+    if (items.length) {
+      var withMeter = items.filter(function (c) { return c.meter !== '' && c.meter != null; }).length;
+      sub += ' · 계량기 ' + withMeter + '곳';
+    }
+    $('#visitSub').textContent = sub;
+
+    if (!items.length) {
+      box.innerHTML = '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></div>' +
+        '<h3>해당 날짜의 방문 기록이 없습니다</h3><p>' +
+        (isToday ? '오늘 체크를 남기면 여기에 바로 쌓입니다.' : '다른 날짜를 골라 보세요.') +
+        '</p></div>';
+      return;
+    }
+
+    var telSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h3l2 5-2.5 1.5a12 12 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>';
+    var srcSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7z"/></svg>';
+
+    var html = '<div class="day-group">';
+    items.forEach(function (c) {
+      var cust = customerForCheck(c);
+      var kind = cust ? cust.kind : '';
+      var phone = cust ? cust.phone : '';
+
+      var line = [];
+      if (c.vessel) line.push(c.vessel);
+      if (c.meter !== '' && c.meter != null) line.push(fmtNum(c.meter));
+      if (c.level !== '' && c.level != null) line.push('잔량 ' + c.level + '%');
+      if (c.usage !== '' && c.usage != null) line.push('사용 ' + (c.usage > 0 ? '+' : '') + fmtNum(c.usage));
+      var memo = memoText(c.memo, c.name);
+      var bodyLine = line.join(' · ');
+      if (memo && bodyLine && memo.indexOf(bodyLine) === 0) bodyLine = '';
+
+      html += '<div class="log-item vitem" data-code="' + esc(c.code) + '">' +
+        '<div class="log-dot">' + esc(String(c.name || '?').slice(0, 1)) + '</div>' +
+        '<div class="log-body">' +
+          '<div class="log-name">' + esc(c.name || '(이름 없음)') +
+            (kind ? '<span class="badge ' + (kind === '매달' ? 'monthly' : 'general') + '">' + esc(kind) + '</span>' : '') +
+          '</div>' +
+          (bodyLine ? '<div class="log-line">' + esc(bodyLine) + '</div>' : '') +
+          (memo ? '<div class="log-memo">' + esc(memo) + '</div>' : '') +
+          (c.source ? '<div class="vsrc">' + srcSvg + esc(c.source) + '</div>' : '') +
+        '</div>' +
+        (phone ? '<button class="vtel" data-tel="' + esc(c.code) + '" aria-label="' + esc(c.name) + ' 전화">' + telSvg + '</button>' : '') +
+      '</div>';
+    });
+    html += '</div>';
+    box.innerHTML = html;
   }
 
   /* ------------------------------ 설정 ------------------------------ */
@@ -1060,13 +1191,14 @@
       return Promise.resolve();
     }
     setSync('sync', '동기화 중');
-    return apiGet('action=bootstrap&limit=400').then(function (d) {
+    return apiGet('action=bootstrap&limit=3000').then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || '시트 응답 오류');
+      var localOnly = keepLocalOnly();
       state.customers = visibleCustomers(d.customers || []);
-      state.checks = (d.checks || []).concat(keepLocalOnly());
+      state.checks = sortChecksDesc((d.checks || []).map(normalizeCheck).concat(localOnly));
       state.meta.lastSync = new Date().toISOString();
       save();
-      renderChips(); renderList(); renderLog(); renderSettings();
+      renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
       setSync('on');
       if (!opts.silent) toast('시트와 동기화했습니다 · 거래처 ' + state.customers.length + '곳', 'ok');
       return flushOutbox();
@@ -1119,7 +1251,7 @@
         if (Array.isArray(d.collections)) state.collections = d.collections;
         state.meta.sample = false;
         save();
-        renderChips(); renderList(); renderLog(); renderSettings();
+        renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
         toast('거래처 ' + state.customers.length + '곳을 가져왔습니다', 'ok');
       } catch (e) {
         toast('가져오기 실패: ' + e.message, 'err');
@@ -1134,10 +1266,10 @@
       name: c.name || c['거래처명'] || '',
       phone: c.phone || c['연락처'] || '',
       address: c.address || c['주소'] || '',
-      lastCheck: c.lastCheck || c['최근체크일'] || '',
+      lastCheck: isoFromAny(c.lastCheck || c['최근체크일'] || ''),
       lastMeter: pick(c.lastMeter, c['최근계량기']),
       vessel: c.vessel || c['용기상태(○사용중·●사용전)'] || '',
-      lastReadingDate: c.lastReadingDate || c['최근검침일(V020)'] || '',
+      lastReadingDate: isoFromAny(c.lastReadingDate || c['최근검침일(V020)'] || ''),
       lastReading: pick(c.lastReading, c['최근검침(V020)']),
       sales: numOr0(pick(c.sales, c['누적매출'])),
       collected: numOr0(pick(c.collected, c['누적수금'])),
@@ -1152,7 +1284,7 @@
 
   function normalizeCheck(c) {
     return {
-      date: c.date || c['일자'] || '',
+      date: isoFromAny(c.date || c['일자'] || ''),
       weekday: c.weekday || c['요일'] || '',
       code: String(c.code != null ? c.code : c['거래처코드'] || ''),
       name: c.name || c['거래처명'] || '',
@@ -1311,6 +1443,7 @@
     });
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
     document.querySelector('.top').classList.toggle('compact', tab !== 'list');
+    if (tab === 'visit') renderVisit();
     if (tab === 'log') renderLog();
     if (tab === 'settings') renderSettings();
   }
@@ -1488,6 +1621,22 @@
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
 
+    // 방문 기록 탭
+    $('#visitPrev').addEventListener('click', function () { shiftVisitDate(-1); });
+    $('#visitNext').addEventListener('click', function () { shiftVisitDate(1); });
+    $('#visitToday').addEventListener('click', function () { setVisitDate(todayISO()); });
+    $('#visitDate').addEventListener('change', function () { setVisitDate(this.value || todayISO()); });
+    $('#visitList').addEventListener('click', function (e) {
+      var tel = e.target.closest('[data-tel]');
+      if (tel) {
+        var c = findCustomer(tel.getAttribute('data-tel'));
+        if (c && c.phone) location.href = 'tel:' + digits(String(c.phone).split('/')[0]);
+        return;
+      }
+      var item = e.target.closest('.log-item');
+      if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
+    });
+
     // 기록 탭에서 항목 누르면 상세
     $('#logList').addEventListener('click', function (e) {
       var item = e.target.closest('.log-item');
@@ -1559,7 +1708,7 @@
       state.customers = []; state.checks = []; state.outbox = [];
       state.meta = { url: state.meta.url, lastSync: '', sort: 'due', sample: false };
       save();
-      renderChips(); renderList(); renderLog(); renderSettings();
+      renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
       toast('폰의 데이터를 비웠습니다', 'ok');
     });
 
@@ -1621,6 +1770,7 @@
     renderChips();
     renderList();
     renderLog();
+    renderVisit();
     renderSettings();
 
     if (!had) {
@@ -1645,5 +1795,5 @@
   else boot();
 
   // 디버그용 (콘솔에서만 사용)
-  window.__swgas = { state: state, sync: sync, render: function () { renderChips(); renderList(); renderLog(); renderSettings(); } };
+  window.__swgas = { state: state, sync: sync, render: function () { renderChips(); renderList(); renderLog(); renderVisit(); renderSettings(); } };
 })();
