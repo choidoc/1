@@ -1,0 +1,69 @@
+# 서원가스 현장체크 — 안드로이드 앱
+
+웹 앱(<https://choidoc.github.io/1/>)을 안드로이드 WebView로 감싼 앱입니다. 앱 안의 화면·기능은 모두 웹 앱이므로,
+웹 앱을 고치면 APK를 다시 만들지 않아도 앱에 바로 반영됩니다(앱은 열 때마다 사이트를 불러옵니다).
+
+| 항목 | 값 |
+| --- | --- |
+| 앱 이름 | 서원가스 현장체크 |
+| 패키지 | `com.seowongas.check` |
+| 버전 | versionCode 143 / versionName 1.4.3 |
+| 최소/대상 SDK | 24 (Android 7.0) / 34 (Android 14) |
+| 시작 URL | `https://choidoc.github.io/1/` |
+
+## 앱이 하는 일
+
+- `localStorage`·쿠키 유지 (`domStorageEnabled`, `databaseEnabled`) — 거래처 캐시·설정이 앱을 껐다 켜도 남습니다.
+- `choidoc.github.io/1/` 및 하위 경로(`/inspection/`)는 앱 안에서, 그 밖의 주소는 바깥 브라우저/앱에서 엽니다.
+- `tel:` 링크는 전화 앱(다이얼)으로, 카카오맵·네이버지도(`map.kakao.com`, `map.naver.com`, `kakaomap://`, `nmap://`) 등은 해당 앱/브라우저로 넘깁니다.
+- 안전점검표 **PNG·JSON 저장**: 페이지의 `blob:`/`data:` 다운로드를 가로채 `다운로드/서원가스/` 폴더에 저장합니다(Android 10+는 MediaStore, 그 아래는 앱 전용 폴더).
+- 안전점검표 **인쇄**: `window.print()`를 가로채 안드로이드 인쇄(PrintManager, A4)로 넘기고, 인쇄 전후 `beforeprint`/`afterprint` 이벤트를 대신 보내 종이 양식 배치가 되게 합니다.
+- 안드로이드 뒤로가기 = WebView 뒤로가기.
+- 상태바 `#0b1220`, 포인트 색 `#0b57d0`.
+
+## 빌드
+
+### 1) GitHub Actions (권장)
+
+워크플로 파일은 `tools/github-workflow-build-apk.yml`에 있습니다. 저장소의
+`.github/workflows/build-apk.yml` 로 옮겨 두면 `android/`가 바뀔 때마다 APK를 만들어 Artifact
+`seowongas-check-apk`로 올립니다. (Pickle의 GitHub 연동 권한에 `workflows` 권한이 없어 이 파일은
+자동으로 올리지 못했습니다 — GitHub 웹에서 새 파일로 붙여 넣거나, 연동 권한을 늘리면 됩니다.)
+
+### 2) 로컬/Gradle 없이 (aapt2·javac·d8·apksigner)
+
+JDK 17과 Android SDK(build-tools 34.0.0, platform 34)만 있으면 됩니다.
+
+```bash
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/android-sdk     # build-tools/34.0.0, platforms/android-34 필요
+bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.3.apk
+```
+
+### 3) Gradle
+
+```bash
+cd android && gradle assembleRelease          # → app/build/outputs/apk/release/app-release.apk
+```
+
+## 서명 키
+
+`keystore/release.jks` (alias `seowongas`, 비밀번호 `seowongas143`)로 서명합니다. 이 키가 바뀌면
+이미 설치한 앱 위에 덮어 설치할 수 없어(서명 불일치) 삭제 후 재설치해야 하고, 그때 앱의
+`localStorage`(설정한 Apps Script 주소 등)가 사라집니다. **키는 바꾸지 말고 그대로 쓰세요.**
+(이 저장소가 공개라 키가 공개되어 있습니다. 나중에 비공개로 옮기려면 Actions secret으로 빼면 됩니다.)
+
+## 아이콘
+
+`../icon-512.png`(웹 앱 아이콘)에서 만듭니다.
+
+```bash
+python3 tools/make_icons.py    # mipmap-*/ic_launcher(.png), ic_launcher_round, 적응형 전경
+```
+
+## 버전 올리기
+
+1. `app/build.gradle.kts`의 `versionCode`/`versionName`
+2. `app/src/main/java/com/seowongas/check/MainActivity.java`의 `APP_VERSION_CODE`/`APP_VERSION_NAME`(웹에 알려 주는 값)
+3. `tools/build_apk.sh`의 `VERSION_CODE`/`VERSION_NAME`
+4. 웹 앱 `sw.js`·README의 캐시 버전

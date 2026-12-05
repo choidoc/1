@@ -1,0 +1,88 @@
+name: 서원가스 현장체크 APK
+
+# 웹 앱(https://choidoc.github.io/1/)을 감싸는 안드로이드 WebView APK를 만들어 올린다.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 가져오기
+        uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: SDK 구성요소 설치
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: 서명 키 준비
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -e
+          mkdir -p keystore
+          if [ -f keystore/release.jks ]; then
+            echo "저장소에 있는 서명 키를 사용합니다."
+          else
+            PASS="${KEYSTORE_PASSWORD:-seowongas143}"
+            keytool -genkeypair -keystore keystore/release.jks -alias seowongas \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Seowon Gas Field Check, OU=Seowon Gas, O=Seowon Gas, L=Hoengseong, ST=Gangwon, C=KR"
+            echo "새 서명 키를 만들었습니다."
+            echo "GENERATED_KEYSTORE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Gradle 설치
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: APK 빌드
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: 파일 이름 정리
+        run: |
+          set -e
+          mkdir -p dist
+          SRC=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "빌드 결과: $SRC"
+          cp "$SRC" "dist/서원가스_현장체크_v1.4.3.apk"
+          ls -l dist
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+
+      - name: APK 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: seowongas-check-apk
+          path: dist/*
+          if-no-files-found: error
+
+      - name: 새 서명 키 올리기
+        if: env.GENERATED_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-keystore
+          path: android/keystore/release.jks
