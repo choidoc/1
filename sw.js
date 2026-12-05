@@ -1,6 +1,11 @@
 /* 서원가스 현장체크 — 오프라인 캐시
-   앱을 고쳐서 올릴 때는 아래 VERSION 을 올리면 폰이 새 파일을 받습니다. */
-const VERSION = 'swgas-v1.4.4';
+   앱을 고쳐서 올릴 때는 아래 VERSION 을 올리면 폰이 새 파일을 받습니다.
+
+   v1.4.5 — 화면 코드는 항상 네트워크 우선(Network-First)으로 받습니다.
+   폰(APK/WebView)의 HTTP 캐시까지 건너뛰려고 no-store 로 요청하므로,
+   웹 코드를 고쳐 올리면 앱을 다시 깔지 않아도 다음에 열 때 바로 새 화면이 뜹니다.
+   인터넷이 끊기면 마지막으로 받아 둔 화면으로 동작합니다. */
+const VERSION = 'swgas-v1.4.5';
 const SHELL = [
   './',
   './index.html',
@@ -11,44 +16,88 @@ const SHELL = [
   './icon-512.png'
 ];
 
+/* 항상 네트워크에서 새로 받아야 하는 화면 코드 (실패할 때만 캐시) */
+const NETWORK_FIRST = [
+  /\/$/,                        // 앱 첫 화면
+  /\/index\.html$/,
+  /\/app\.js$/,
+  /\/styles\.css$/,
+  /\/manifest\.webmanifest$/,
+  /\/inspection\//              // 안전점검표
+];
+
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(VERSION);
+      try { await cache.addAll(SHELL); } catch (err) { /* 일부 실패해도 설치는 진행 */ }
+      await self.skipWaiting();   // 새 서비스워커를 바로 대기 없이 활성화
+    })()
   );
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)));
+      await self.clients.claim(); // 열려 있는 화면도 바로 새 워커가 맡도록
+    })()
   );
 });
+
+function isNetworkFirst(url) {
+  const p = url.pathname;
+  return NETWORK_FIRST.some((re) => re.test(p));
+}
+
+/* 폰의 HTTP 캐시에 남은 옛 파일을 쓰지 않고 네트워크에서 새로 받는다.
+   no-store 를 못 쓰는 환경이면 일반 요청으로 한 번 더 시도. */
+function freshFetch(req) {
+  try {
+    return fetch(req, { cache: 'no-store' });
+  } catch (err) {
+    return fetch(req);
+  }
+}
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== location.origin) return;          // 시트(Apps Script)·폰트는 그대로 네트워크로
 
-  // 화면 이동은 네트워크 우선, 끊기면 캐시된 앱 화면
-  if (req.mode === 'navigate') {
+  let url;
+  try { url = new URL(req.url); } catch (err) { return; }
+  if (url.origin !== location.origin) return;   // 시트(Apps Script)·폰트는 그대로 네트워크로
+
+  const putCache = (res) => {
+    if (res && (res.ok || res.type === 'opaque')) {
+      const copy = res.clone();
+      caches.open(VERSION).then((c) => c.put(url.href, copy)).catch(() => {});
+    }
+    return res;
+  };
+
+  /* 1) 화면 이동 / HTML·JS·CSS·안전점검표 → 네트워크 우선, 실패하면 캐시 */
+  if (req.mode === 'navigate' || isNetworkFirst(url)) {
     e.respondWith(
-      fetch(req).catch(() => caches.match('./index.html').then((r) => r || caches.match('./')))
+      freshFetch(req)
+        .then(putCache)
+        .catch(async () => {
+          const hit = await caches.match(req, { ignoreSearch: true });
+          if (hit) return hit;
+          if (req.mode === 'navigate') {
+            return (await caches.match('./index.html')) || (await caches.match('./'));
+          }
+          return new Response('', { status: 504, statusText: 'offline' });
+        })
     );
     return;
   }
 
-  // 나머지 파일은 캐시 우선 + 뒤에서 갱신
+  /* 2) 아이콘·이미지 등 나머지 파일 → 캐시 우선 + 뒤에서 갱신 */
   e.respondWith(
     caches.match(req).then((hit) => {
-      const net = fetch(req).then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
-        }
-        return res;
-      }).catch(() => hit);
+      const net = freshFetch(req).then(putCache).catch(() => hit);
       return hit || net;
     })
   );
