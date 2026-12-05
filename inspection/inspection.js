@@ -55,7 +55,9 @@
   var state = {
     id: '',
     verdicts: {},
-    sig: { sup: null, cus: null },
+    sig: { sup: null, cus: null },     // 획 데이터(폰 저장용)
+    sigImg: { sup: '', cus: '' },      // 시트에서 불러온 서명 이미지(data URL)
+    hadSig: { sup: false, cus: false },// 이 점검표에 원래 서명이 있었는지(지우기 판단)
     padSup: null,
     padCus: null,
     records: [],
@@ -196,15 +198,54 @@
     var c = pad.canvas || pad._canvas;
     var w = c.offsetWidth, h = c.offsetHeight;
     if (!w || !h) return;
-    var data = pad.toData();
     var ratio = Math.max(window.devicePixelRatio || 1, 1);
     c.width = Math.round(w * ratio);
     c.height = Math.round(h * ratio);
     var ctx = c.getContext('2d');
     if (ctx.setTransform) ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     else ctx.scale(ratio, ratio);
+    /* redraw()는 시트에서 불러온 서명 이미지와 새로 그린 획을 함께 다시 그립니다. */
+    if (typeof pad.redraw === 'function') pad.redraw();
+    else {
+      var data = pad.toData();
+      pad.clear();
+      if (data && data.length) pad.fromData(data);
+    }
+  }
+
+  /* 서명 패드 한쪽을 획(폰 저장) 또는 이미지(시트)로 복원한다. */
+  function loadPad(which, strokes, imageUrl) {
+    var pad = which === 'sup' ? state.padSup : state.padCus;
+    if (!pad) return false;
     pad.clear();
-    if (data && data.length) pad.fromData(data);
+    if (strokes && strokes.length) { pad.fromData(strokes); return true; }
+    if (imageUrl) { pad.fromDataURL(imageUrl); return true; }
+    return false;
+  }
+
+  /* 서명 패드 → 시트에 넣을 작은 이미지 data URL.
+     구글 시트 한 칸 50,000자 제한 안에 들어오도록 줄여서 만든다. */
+  function sigUrl(pad) {
+    if (!pad || pad.isEmpty()) return '';
+    var c = pad.canvas || pad._canvas;
+    if (!c || !c.width || !c.height) return '';
+    var tries = [
+      [520, 200, 'image/png'],
+      [420, 160, 'image/png'],
+      [340, 130, 'image/webp'],
+      [260, 100, 'image/webp']
+    ];
+    var url = '';
+    for (var i = 0; i < tries.length; i++) {
+      var scale = Math.min(1, tries[i][0] / c.width, tries[i][1] / c.height);
+      var off = document.createElement('canvas');
+      off.width = Math.max(1, Math.round(c.width * scale));
+      off.height = Math.max(1, Math.round(c.height * scale));
+      off.getContext('2d').drawImage(c, 0, 0, off.width, off.height);
+      url = tries[i][2] === 'image/webp' ? off.toDataURL('image/webp', 0.8) : off.toDataURL('image/png');
+      if (url.length <= 44000) break;
+    }
+    return url.length <= 48000 ? url : '';
   }
 
   function initPads() {
@@ -216,7 +257,9 @@
     state.padSup = new window.SignaturePad($('#padSupplier'), opts);
     state.padCus = new window.SignaturePad($('#padConsumer'), opts);
     if (state.sig.sup && state.sig.sup.length) state.padSup.fromData(state.sig.sup);
+    else if (state.sigImg.sup) state.padSup.fromDataURL(state.sigImg.sup);
     if (state.sig.cus && state.sig.cus.length) state.padCus.fromData(state.sig.cus);
+    else if (state.sigImg.cus) state.padCus.fromDataURL(state.sigImg.cus);
     fitPad(state.padSup); fitPad(state.padCus);
     window.__pads = { sup: state.padSup, cus: state.padCus };
     [state.padSup, state.padCus].forEach(function (p) {
@@ -331,8 +374,13 @@
     $('#replace').value = r.replace || '';
     syncMirrors();
     state.sig = { sup: (r.sig && r.sig.sup) || null, cus: (r.sig && r.sig.cus) || null };
-    if (state.padSup) { state.padSup.clear(); if (state.sig.sup && state.sig.sup.length) state.padSup.fromData(state.sig.sup); }
-    if (state.padCus) { state.padCus.clear(); if (state.sig.cus && state.sig.cus.length) state.padCus.fromData(state.sig.cus); }
+    state.sigImg = { sup: r.supSig || '', cus: r.cusSig || '' };
+    state.hadSig = {
+      sup: !!(state.sig.sup || state.sigImg.sup),
+      cus: !!(state.sig.cus || state.sigImg.cus)
+    };
+    if (state.padSup) loadPad('sup', state.sig.sup, state.sigImg.sup);
+    if (state.padCus) loadPad('cus', state.sig.cus, state.sigImg.cus);
     updateHeader();
     updateDatePrint();
     markClean();
@@ -400,6 +448,8 @@
   }
 
   function rowForSheet(rec) {
+    var supEmpty = !state.padSup || state.padSup.isEmpty();
+    var cusEmpty = !state.padCus || state.padCus.isEmpty();
     return {
       action: 'saveInspection',
       id: rec.id,
@@ -414,8 +464,12 @@
       results: rec.results,
       improve: rec.improve,
       replace: rec.replace,
-      supplierSigned: rec.supplierSigned,
-      consumerSigned: rec.consumerSigned,
+      supplierSigned: !supEmpty,
+      consumerSigned: !cusEmpty,
+      supSig: supEmpty ? '' : sigUrl(state.padSup),
+      cusSig: cusEmpty ? '' : sigUrl(state.padCus),
+      supSigClear: !!(supEmpty && state.hadSig.sup),
+      cusSigClear: !!(cusEmpty && state.hadSig.cus),
       memo: (rec.results && Object.keys(rec.results).some(function (k) { return rec.results[k] === '부'; }))
         ? '부 항목 있음' : ''
     };
@@ -722,7 +776,10 @@
   /* 테스트·자체 점검용 */
   window.__inspection = {
     ITEMS: ITEMS,
-    state: state
+    state: state,
+    sigUrl: sigUrl,
+    rowForSheet: rowForSheet,
+    applyRecord: applyRecord
   };
 
   /* ── 초기화 ───────────────────────────────────────────────────── */
@@ -844,10 +901,14 @@
           applyRecord({
             id: '', code: row.code, name: row.name, address: row.address, phone: row.phone,
             person: row.person, inspectDate: row.inspectDate, facility: row.facility || {},
-            results: row.results || {}, improve: row.improve, replace: row.replace
+            results: row.results || {}, improve: row.improve, replace: row.replace,
+            supSig: row.supSig || '', cusSig: row.cusSig || ''
           });
           $('#listOverlay').hidden = true;
-          toast('시트 기록을 불러왔습니다 (서명은 다시 받아 주세요)');
+          var hasSig = !!(row.supSig || row.cusSig);
+          toast(hasSig
+            ? '시트 기록을 불러왔습니다 · 서명도 함께 불러왔습니다'
+            : '시트 기록을 불러왔습니다 (서명은 다시 받아 주세요)');
         }
       }
     });
@@ -883,6 +944,8 @@
     state.custCode = '';
     state.verdicts = {};
     state.sig = { sup: null, cus: null };
+    state.sigImg = { sup: '', cus: '' };
+    state.hadSig = { sup: false, cus: false };
     ['cusName', 'cusAddr', 'cusTel', 'cusPerson', 'improve', 'replace'].forEach(function (id) {
       $('#' + id).value = '';
     });

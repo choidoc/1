@@ -22,11 +22,12 @@
  *                  (수금 저장은 구분·품목 = '수금', 금액, 메모에 수금방법을 적는다)
  *   안전점검표    : 점검일시, 거래처코드, 거래처명, 주소, 전화번호, 성명, 점검연월일,
  *                  시설현황JSON, 점검결과JSON, 개선통지사항, 교체권장사항,
- *                  공급자서명유무, 소비자서명유무, 비고
+ *                  공급자서명유무, 소비자서명유무, 비고,
+ *                  공급자서명이미지, 소비자서명이미지 (data:image/... base64)
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.1.0';
+var VERSION = '1.2.0';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -377,10 +378,15 @@ function saveCollection(body) {
 var INSPECTION_HEADERS = [
   '점검일시', '거래처코드', '거래처명', '주소', '전화번호', '성명', '점검연월일',
   '시설현황JSON', '점검결과JSON', '개선통지사항', '교체권장사항',
-  '공급자서명유무', '소비자서명유무', '비고'
+  '공급자서명유무', '소비자서명유무', '비고',
+  '공급자서명이미지', '소비자서명이미지'
 ];
 
-/** 안전점검표 탭을 찾고, 없으면 머리글까지 만들어 둔다. */
+/** 구글 시트 한 칸에 넣을 수 있는 글자 수(50,000)에서 여유를 둔 서명 이미지 상한 */
+var MAX_SIG_CHARS = 45000;
+
+/** 안전점검표 탭을 찾고, 없으면 머리글까지 만들어 둔다.
+ *  기존 탭에 서명 이미지 열이 없으면 머리글만 덧붙이고 A~N 데이터는 건드리지 않는다. */
 function inspectionsSheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(CONFIG.inspections);
@@ -389,8 +395,21 @@ function inspectionsSheet() {
     sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setValues([INSPECTION_HEADERS]);
     sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setFontWeight('bold');
     sheet.setFrozenRows(1);
-  } else if (sheet.getLastRow() === 0) {
+    return sheet;
+  }
+  if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setValues([INSPECTION_HEADERS]);
+    sheet.getRange(1, 1, 1, INSPECTION_HEADERS.length).setFontWeight('bold');
+    return sheet;
+  }
+  var map = headerMap(sheet);
+  var missing = [];
+  for (var i = 0; i < INSPECTION_HEADERS.length; i++) {
+    if (map[INSPECTION_HEADERS[i]] === undefined) missing.push(INSPECTION_HEADERS[i]);
+  }
+  if (missing.length) {
+    var startCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, startCol, 1, missing.length).setValues([missing]).setFontWeight('bold');
   }
   return sheet;
 }
@@ -424,6 +443,12 @@ function saveInspection(body) {
   var facility = body.facility ? (typeof body.facility === 'string' ? body.facility : JSON.stringify(body.facility)) : '';
   var results = body.results ? (typeof body.results === 'string' ? body.results : JSON.stringify(body.results)) : '';
 
+  // 서명 이미지(data URL). 빈 값이면 기존 행의 서명을 보존하고,
+  // 앱이 "지우기"를 눌러 supSigClear/cusSigClear 를 보내면 비운다.
+  var warnings = [];
+  var supSig = sigValue(body.supSig, '공급자', warnings);
+  var cusSig = sigValue(body.cusSig, '소비자', warnings);
+
   var record = new Array(width).fill('');
   record[map['점검일시']] = stamp;
   record[map['거래처코드']] = code;
@@ -436,9 +461,11 @@ function saveInspection(body) {
   record[map['점검결과JSON']] = results;
   record[map['개선통지사항']] = String(body.improve || '');
   record[map['교체권장사항']] = String(body.replace || '');
-  record[map['공급자서명유무']] = body.supplierSigned ? 'O' : '';
-  record[map['소비자서명유무']] = body.consumerSigned ? 'O' : '';
+  record[map['공급자서명유무']] = body.supplierSigned || supSig ? 'O' : '';
+  record[map['소비자서명유무']] = body.consumerSigned || cusSig ? 'O' : '';
   record[map['비고']] = String(body.memo || '');
+  if (map['공급자서명이미지'] !== undefined) record[map['공급자서명이미지']] = supSig;
+  if (map['소비자서명이미지'] !== undefined) record[map['소비자서명이미지']] = cusSig;
 
   var found = -1;
   if (sheet.getLastRow() > 1) {
@@ -453,15 +480,49 @@ function saveInspection(body) {
     }
   }
 
-  if (found > 0) sheet.getRange(found, 1, 1, width).setValues([record]);
-  else sheet.appendRow(record);
+  if (found > 0) {
+    // 빈 서명은 기존 이미지 보존 (명시적으로 지우겠다고 한 경우만 비움)
+    var old = sheet.getRange(found, 1, 1, width).getValues()[0];
+    if (map['공급자서명이미지'] !== undefined) {
+      if (body.supSigClear) record[map['공급자서명이미지']] = '';
+      else if (!supSig) record[map['공급자서명이미지']] = old[map['공급자서명이미지']];
+    }
+    if (map['소비자서명이미지'] !== undefined) {
+      if (body.cusSigClear) record[map['소비자서명이미지']] = '';
+      else if (!cusSig) record[map['소비자서명이미지']] = old[map['소비자서명이미지']];
+    }
+    sheet.getRange(found, 1, 1, width).setValues([record]);
+  } else {
+    sheet.appendRow(record);
+  }
 
   return {
     ok: true, version: VERSION, time: nowIso(),
     row: found > 0 ? found : sheet.getLastRow(),
     updated: found > 0,
+    signatures: {
+      sup: String(record[map['공급자서명이미지']] || '').length,
+      cus: String(record[map['소비자서명이미지']] || '').length
+    },
+    warnings: warnings,
     inspection: inspectionFromRow(record, map)
   };
+}
+
+/** 서명 data URL 검증 — data:image 로 시작하는 값만 받고, 너무 크면 저장하지 않고 알린다. */
+function sigValue(v, who, warnings) {
+  if (v === null || v === undefined) return '';
+  var s = String(v).trim();
+  if (!s) return '';
+  if (s.indexOf('data:image/') !== 0) {
+    warnings.push(who + ' 서명이 이미지 형식이 아니라 저장하지 않았습니다');
+    return '';
+  }
+  if (s.length > MAX_SIG_CHARS) {
+    warnings.push(who + ' 서명 이미지가 너무 커서(' + s.length + '자) 저장하지 않았습니다. 앱에서 다시 저장해 주세요');
+    return '';
+  }
+  return s;
 }
 
 function inspectionFromRow(r, map) {
@@ -484,7 +545,9 @@ function inspectionFromRow(r, map) {
     replace: String(r[map['교체권장사항']] || ''),
     supplierSigned: String(r[map['공급자서명유무']] || '') !== '',
     consumerSigned: String(r[map['소비자서명유무']] || '') !== '',
-    memo: String(r[map['비고']] || '')
+    memo: String(r[map['비고']] || ''),
+    supSig: map['공급자서명이미지'] !== undefined ? String(r[map['공급자서명이미지']] || '') : '',
+    cusSig: map['소비자서명이미지'] !== undefined ? String(r[map['소비자서명이미지']] || '') : ''
   };
 }
 

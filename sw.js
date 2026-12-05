@@ -1,6 +1,6 @@
 /* 서원가스 현장체크 — 오프라인 캐시
    앱을 고쳐서 올릴 때는 아래 VERSION 을 올리면 폰이 새 파일을 받습니다. */
-const VERSION = 'swgas-v1.4.1';
+const VERSION = 'swgas-v1.4.2';
 const SHELL = [
   './',
   './index.html',
