@@ -52,10 +52,11 @@ function isNetworkFirst(url) {
 }
 
 /* 폰의 HTTP 캐시에 남은 옛 파일을 쓰지 않고 네트워크에서 새로 받는다.
-   no-store 를 못 쓰는 환경이면 일반 요청으로 한 번 더 시도. */
-function freshFetch(req) {
+   no-store 를 못 쓰는 환경이면 일반 요청으로 한 번 더 시도하고,
+   그것도 안 되면(진짜 오프라인) 호출한 쪽이 캐시로 넘어간다. */
+async function freshFetch(req) {
   try {
-    return fetch(req, { cache: 'no-store' });
+    return await fetch(req, { cache: 'no-store' });
   } catch (err) {
     return fetch(req);
   }
