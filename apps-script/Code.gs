@@ -447,7 +447,7 @@ function stopCustomer(body) {
 
   SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
   var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
-  var left = num(updated.unpaid);
+  var left = updated ? num(updated.unpaid) : '';
   if (left !== '' && Number(left) !== 0) {
     warnings.push('미수금이 0원이 되지 않았습니다 (남은 금액 ' + left + ')');
   }
