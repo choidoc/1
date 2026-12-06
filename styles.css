@@ -1326,6 +1326,16 @@ button {
   border-color: #bfe6ce;
   color: var(--ok);
 }
+/* 거래처 상세 하단 — 명세표 버튼 */
+.sheet-foot .btn.invoice {
+  flex: 1;
+  background: var(--brand-soft);
+  border-color: var(--brand-soft-2);
+  color: var(--brand-ink);
+  font-size: 14px;
+  gap: 4px;
+}
+.sheet-foot .btn.invoice:active { background: var(--brand-soft-2); }
 .pills.methods { grid-template-columns: repeat(4, 1fr); }
 .pills.methods .pill { font-size: 13.5px; }
 .collect-amount { font-size: 30px; }

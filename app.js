@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.8';
+  var VERSION = '1.4.9';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -997,6 +997,9 @@
     }
 
     $('#detailBody').innerHTML = html;
+    // 명세표는 상세 화면에 불러온 거래·체크 내역을 그대로 쓴다
+    state.detailTx = txAll;
+    state.detailChecks = checks;
     var dcol = $('#detailCollect');
     if (dcol) dcol.onclick = function () { openCollect(c.code); };
     var dstop = $('#detailStop');
@@ -1007,6 +1010,11 @@
       openClear(c.code);
     };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
+    var dinv = $('#detailInvoice');
+    if (dinv) dinv.onclick = function () {
+      if (!window.SwgasInvoice) return toast('명세표를 열지 못했습니다', 'err');
+      window.SwgasInvoice.open(c, state.detailTx || [], state.detailChecks || [], { toast: toast });
+    };
     $('#detailTel').onclick = function () {
       if (!c.phone) return toast('연락처가 없습니다', 'warn');
       location.href = 'tel:' + digits(c.phone.split('/')[0]);
