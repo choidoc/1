@@ -7,7 +7,7 @@
 | --- | --- |
 | 앱 이름 | 서원가스 현장체크 |
 | 패키지 | `com.seowongas.check` |
-| 버전 | versionCode 143 / versionName 1.4.3 |
+| 버전 | versionCode 147 / versionName 1.4.7 |
 | 최소/대상 SDK | 24 (Android 7.0) / 34 (Android 14) |
 | 시작 URL | `https://choidoc.github.io/1/` |
 
@@ -37,7 +37,7 @@ JDK 17과 Android SDK(build-tools 34.0.0, platform 34)만 있으면 됩니다.
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk     # build-tools/34.0.0, platforms/android-34 필요
-bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.3.apk
+bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.7.apk
 ```
 
 ### 3) Gradle
@@ -45,6 +45,14 @@ bash tools/build_apk.sh                       # → build/서원가스_현장체
 ```bash
 cd android && gradle assembleRelease          # → app/build/outputs/apk/release/app-release.apk
 ```
+
+## 배포판에만 들어가는 기본 시트 주소 (저장소에는 없음)
+
+배포하는 APK(v1.4.7~)는 처음 설치했거나 폰 저장소를 비운 뒤에도 설정 탭에 Apps Script 주소를
+다시 붙여넣지 않아도 되도록, `localStorage`(`swgas.v1`)의 `meta.url`이 비어 있을 때만 기본 주소를
+채워 넣습니다(`MainActivity.INJECT_JS` 앞부분). 그 주소는 공개 저장소에 올리지 않기 위해 이 저장소의
+소스에는 **넣지 않았습니다** — 배포판은 원본을 임시 폴더로 복사한 뒤 `DEFAULT_SCRIPT_URL`을 넣어 빌드합니다.
+이 저장소 그대로 빌드한 APK는 v1.4.3과 같이 주소를 설정 탭에서 한 번 넣어야 합니다.
 
 ## 서명 키
 

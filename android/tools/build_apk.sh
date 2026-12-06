@@ -11,12 +11,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BT="$ANDROID_HOME/build-tools/34.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-34/android.jar"
 OUT="${OUT:-$ROOT/build/manual}"
-TARGET="${1:-$ROOT/build/서원가스_현장체크_v1.4.3.apk}"
+TARGET="${1:-$ROOT/build/서원가스_현장체크_v1.4.7.apk}"
 KEYSTORE="${KEYSTORE:-$ROOT/keystore/release.jks}"
 KS_PASS="${KEYSTORE_PASSWORD:-seowongas143}"
 KEY_ALIAS="${KEY_ALIAS:-seowongas}"
-VERSION_CODE=143
-VERSION_NAME="1.4.3"
+VERSION_CODE=147
+VERSION_NAME="1.4.7"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"

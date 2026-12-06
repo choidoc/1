@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -58,8 +59,8 @@ public class MainActivity extends Activity {
     private static final String SITE_PATH = "/1";
     private static final String DOWNLOAD_SUBDIR = "서원가스";
     private static final int REQ_FILE_CHOOSER = 1001;
-    private static final int APP_VERSION_CODE = 143;
-    private static final String APP_VERSION_NAME = "1.4.3";
+    private static final int APP_VERSION_CODE = 147;
+    private static final String APP_VERSION_NAME = "1.4.7";
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -137,11 +138,25 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         configureWebView();
+        clearCacheIfVersionChanged();
 
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(START_URL);
+        }
+    }
+
+    /* 앱 판(versionCode)이 바뀌면 이전 판의 웹뷰 캐시를 한 번 비운다.
+       (localStorage의 거래처·체크 기록은 지우지 않는다 — HTTP 캐시만 정리) */
+    private void clearCacheIfVersionChanged() {
+        SharedPreferences sp = getSharedPreferences("swgas.app", MODE_PRIVATE);
+        int last = sp.getInt("versionCode", 0);
+        if (last != APP_VERSION_CODE) {
+            try {
+                webView.clearCache(true);
+            } catch (Exception e) { /* 캐시 정리를 못 해도 앱은 그대로 뜬다 */ }
+            sp.edit().putInt("versionCode", APP_VERSION_CODE).apply();
         }
     }
 
