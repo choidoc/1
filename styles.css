@@ -1224,6 +1224,41 @@ button {
   height: 48px;
   font-size: 15px;
 }
+
+/* 🚫 거래중지 옆의 작은 🧹 미수금 삭제 */
+.stop-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.stop-row .btn.danger {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.stop-row .btn.clear-unpaid {
+  flex: 0 0 auto;
+  width: auto;
+  height: 48px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  border-style: dashed;
+  white-space: nowrap;
+}
+.stop-row .btn.clear-unpaid:active { background: var(--surface-3); }
+.stop-row .btn.clear-unpaid.off {
+  color: var(--text-3);
+  background: var(--surface-2);
+  opacity: .65;
+}
+.clear-box {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+}
 .stop-help {
   margin-top: 8px;
   font-size: 12px;

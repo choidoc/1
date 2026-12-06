@@ -27,7 +27,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.2.1';
+var VERSION = '1.2.2';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -84,6 +84,7 @@ function doPost(e) {
       if (action === 'createCheck') out = createCheck(body);
       else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
       else if (action === 'stopCustomer') out = stopCustomer(body);
+      else if (action === 'clearUnpaid') out = clearUnpaid(body);
       else if (action === 'saveInspection') out = saveInspection(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
@@ -459,6 +460,118 @@ function stopCustomer(body) {
     cleared: cleared,
     row: rowIndex,
     txRow: cleared ? tx.getLastRow() : null,
+    customer: updated,
+    warnings: warnings
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  🧹 미수금 삭제                                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 미수금 삭제 한 건
+ * body = { code, name, date }
+ * - 거래처는 그대로 두고(거래중지 아님) 남은 미수금만 0원으로 맞춘다
+ * - 미수금 > 0 : 누적수금에 미수금을 더하고, 미수금은 수식이면 두고 숫자면 0
+ *                최근거래내역에 수금 1행('미수금 삭제')을 남긴다
+ * - 미수금 < 0 : 누적수금을 누적매출과 맞추고(수식이 아니면 미수금 0),
+ *                최근거래내역에 조정 1행을 남긴다
+ * - 미수금 = 0 : 아무 것도 바꾸지 않고 alreadyZero: true, cleared: 0
+ * - 비고(거래중지)는 건드리지 않는다.
+ */
+function clearUnpaid(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var acct = sh(CONFIG.customers);
+  var map = headerMap(acct);
+  var last = acct.getLastRow();
+  if (last < 2) throw new Error('거래처 장부가 비어 있습니다.');
+
+  var rows = acct.getRange(2, 1, last - 1, acct.getLastColumn()).getValues();
+  var rowIndex = -1, row = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][map['거래처코드']]).trim() === code) { rowIndex = i + 2; row = rows[i]; break; }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+
+  var name = String(body.name || row[map['거래처명']] || '');
+  var dateStr = fmtDate(body.date) || fmtDate(new Date());
+  var warnings = [];
+
+  // 현재 미수금 — 수식이면 누적매출 - 누적수금 으로 계산한다
+  var sales = num(row[map['누적매출']]);
+  var before = num(row[map['누적수금']]);
+  var collected = Number(before === '' ? 0 : before);
+  var unpaidCell = acct.getRange(rowIndex, map['미수금'] + 1);
+  var isFormula = !!unpaidCell.getFormula();
+  var rawUnpaid = num(row[map['미수금']]);
+  var unpaid;
+  if (isFormula) unpaid = Number(sales === '' ? 0 : sales) - collected;
+  else if (rawUnpaid === '') unpaid = Number(sales === '' ? 0 : sales) - collected;
+  else unpaid = Number(rawUnpaid);
+
+  if (!(Math.abs(unpaid) > 0)) {
+    SpreadsheetApp.flush();
+    var same = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
+    return { ok: true, version: VERSION, time: nowIso(), date: dateStr, cleared: 0,
+             adjusted: 0, alreadyZero: true, row: rowIndex, customer: same,
+             warnings: ['미수금이 이미 0원입니다'] };
+  }
+
+  var cleared = 0;
+  var adjusted = 0;
+  var tx = sh(CONFIG.transactions);
+  var tmap = headerMap(tx);
+  var width = Math.max(tx.getLastColumn(), 1);
+  var rec = new Array(width).fill('');
+  rec[tmap['일자']] = dateStr;
+  rec[tmap['거래처코드']] = code;
+  rec[tmap['거래처명']] = name;
+
+  if (unpaid > 0) {
+    // 미수금을 수금으로 돌려 0원으로 (거래처는 계속 유지)
+    cleared = unpaid;
+    acct.getRange(rowIndex, map['누적수금'] + 1).setValue(collected + cleared);
+    if (!isFormula) unpaidCell.setValue(0);
+
+    rec[tmap['구분']] = '수금';
+    if (tmap['품목'] !== undefined) rec[tmap['품목']] = '수금';
+    if (tmap['금액'] !== undefined) rec[tmap['금액']] = cleared;
+    if (tmap['메모(검침 전~후)'] !== undefined) rec[tmap['메모(검침 전~후)']] = '미수금 삭제';
+    else if (tmap['비고'] !== undefined) rec[tmap['비고']] = '미수금 삭제';
+    tx.appendRow(rec);
+  } else {
+    // 선수금(미수금 음수) — 누적수금을 누적매출과 맞춰 0원으로
+    adjusted = -unpaid;
+    var target = Number(sales === '' ? collected + unpaid : sales);
+    acct.getRange(rowIndex, map['누적수금'] + 1).setValue(target);
+    if (!isFormula) unpaidCell.setValue(0);
+
+    rec[tmap['구분']] = '조정';
+    if (tmap['품목'] !== undefined) rec[tmap['품목']] = '조정';
+    if (tmap['금액'] !== undefined) rec[tmap['금액']] = adjusted;
+    if (tmap['메모(검침 전~후)'] !== undefined) rec[tmap['메모(검침 전~후)']] = '미수금 삭제(선수금 정리)';
+    else if (tmap['비고'] !== undefined) rec[tmap['비고']] = '미수금 삭제(선수금 정리)';
+    tx.appendRow(rec);
+  }
+
+  SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
+  var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], map);
+  var left = updated ? num(updated.unpaid) : '';
+  if (left !== '' && Number(left) !== 0) {
+    warnings.push('미수금이 0원이 되지 않았습니다 (남은 금액 ' + left + ')');
+  }
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    date: dateStr,
+    cleared: cleared,
+    adjusted: adjusted,
+    row: rowIndex,
+    txRow: tx.getLastRow(),
     customer: updated,
     warnings: warnings
   };
