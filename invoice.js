@@ -413,8 +413,9 @@
     twoLine(g, '성', '명', (X.n2 + X.n3) / 2, (Y0.reg + Y0.nm) / 2, 12.5);
     twoLine(g, '팩스', '번호', (X.f1 + X.f2) / 2, (Y0.ad + Y0.tel) / 2, 12.5);
 
-    left(g, m.customer.name, X.valL + 12, (Y0.reg + Y0.nm) / 2, 17, '700');
-    var addrSize = fitFont(g, m.customer.addr, X.sup - X.valL - 20, 15, 11);
+    var nmSize = fitFont(g, m.customer.name, X.n2 - X.valL - 22, 17, 11, '700');
+    left(g, m.customer.name, X.valL + 12, (Y0.reg + Y0.nm) / 2, nmSize, '700');
+    var addrSize = fitFont(g, m.customer.addr, X.sup - X.valL - 20, 15, 9.5);
     left(g, m.customer.addr, X.valL + 10, (Y0.nm + Y0.ad) / 2, addrSize);
     left(g, m.customer.tel, X.valL + 12, (Y0.ad + Y0.tel) / 2, 16);
     left(g, m.customer.fax, X.f2 + 8, (Y0.ad + Y0.tel) / 2, 16);
