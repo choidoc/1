@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.9';
+  var VERSION = '1.4.10';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -979,6 +979,9 @@
     if (c.rawName) html += row('장부 원문', c.rawName);
     html += row('최근 검침', (c.lastReadingDate ? fmtDateKo(c.lastReadingDate) : '—') + (c.lastReading !== '' && c.lastReading != null ? ' · ' + fmtNum(c.lastReading) : ''));
     html += row('최근 체크', c.lastCheck ? fmtDateKo(c.lastCheck) : '—');
+    if (c.unitPrice !== '' && c.unitPrice != null) {
+      html += row('체적 단가', fmtNum(c.unitPrice) + '원/m³' + (c.priceBasis ? ' (' + c.priceBasis + ')' : ''));
+    }
     if (c.note) html += row('비고', c.note);
     html += row('거래처코드', c.code);
     html += '</div></div>';

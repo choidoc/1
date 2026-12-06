@@ -98,6 +98,15 @@
 
   function blankItem() { return { name: '', spec: '', qty: '', price: '', amount: 0 }; }
 
+  /* 매달(체적) 거래처 — 장부에 저장된 체적단가를 빈 명세표의 기본 단가로.
+     예: unitPrice 5,180 · priceBasis "2026-11-30 저압" → 저압 / m³ / 5,180 */
+  function volumeBlankItem(c) {
+    var price = num(c && c.unitPrice);
+    if (!price) return blankItem();
+    var m = String((c && c.priceBasis) || '').match(/^\d{4}-\d{2}-\d{2}\s*(저압|준저압)/);
+    return { name: m ? m[1] : '저압', spec: 'm³', qty: '', price: price, amount: 0 };
+  }
+
   function serialFor(date) {
     var d = cleanDate(date) || todayISO();
     return 'S0' + d.slice(2, 4) + d.slice(5, 7) + '-0001';
@@ -153,13 +162,13 @@
         items = salesAt(latestSale);
       } else {
         date = latestCheck;
-        items = [blankItem()];
+        items = [volumeBlankItem(c)];
       }
     } else {
       date = today;
-      items = [blankItem()];
+      items = [volumeBlankItem(c)];
     }
-    if (!items.length) items = [blankItem()];
+    if (!items.length) items = [volumeBlankItem(c)];
 
     var paid = 0;
     pays.forEach(function (t) { if (cleanDate(t.date) === date) paid += num(t.amount); });
