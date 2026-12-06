@@ -137,16 +137,17 @@
       return sales.filter(function (t) { return cleanDate(t.date) === d; }).map(saleToItem);
     };
 
-    var date, items;
+    var date, items, fromCheck = false;
     if (latestSale && (!latestCheck || latestSale >= latestCheck)) {
       date = latestSale;
       items = salesAt(latestSale);
     } else if (latestCheck) {
       var ck = checkAt(latestCheck);
-      var fromCheck = itemsFromText(ck && (ck.vessel || ck.memo));
-      if (fromCheck.length) {
+      var checkItems = itemsFromText(ck && (ck.vessel || ck.memo));
+      if (checkItems.length) {
         date = latestCheck;
-        items = fromCheck;
+        items = checkItems;
+        fromCheck = true;
       } else if (latestSale) {
         date = latestSale;
         items = salesAt(latestSale);
@@ -163,7 +164,18 @@
     var paid = 0;
     pays.forEach(function (t) { if (cleanDate(t.date) === date) paid += num(t.amount); });
     var total = sumAmount(items);
-    var unpaid = num(c.unpaid);
+    var unpaidNow = num(c.unpaid);
+
+    /* 매출 장부에 아직 안 올라간 용기 교체(체크)에서 만든 명세표는
+       이번 금액이 미수금에 들어 있지 않으므로 그대로 더한다. */
+    var prev, unpaid;
+    if (fromCheck) {
+      prev = unpaidNow;
+      unpaid = unpaidNow + total - paid;
+    } else {
+      prev = unpaidNow - total + paid;
+      unpaid = unpaidNow;
+    }
 
     return {
       date: date,
@@ -185,9 +197,9 @@
       }),
       tax: 0,
       total: total,
-      prev: unpaid - total + paid,   /* 전미수금 */
-      paid: paid,                    /* 결제금액 */
-      unpaid: unpaid                 /* 총미수금 */
+      prev: prev,        /* 전미수금 */
+      paid: paid,        /* 결제금액 */
+      unpaid: unpaid     /* 총미수금 */
     };
   }
 
