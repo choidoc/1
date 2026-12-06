@@ -193,7 +193,7 @@ function transactionsFor(code, limit) {
   var map = headerMap(sheet);
   var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
   var out = [];
-  for (var i = values.length - 1; i >= 0 && out.length < limit; i--) {
+  for (var i = 0; i < values.length; i++) {
     if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) {
       var r = values[i];
       out.push({
@@ -208,7 +208,10 @@ function transactionsFor(code, limit) {
       });
     }
   }
-  return out;
+  /* 시트는 12-02에 최신순으로 올린 뒤 새 줄을 아래에 덧붙여 순서가 섞여 있습니다.
+     날짜 내림차순으로 정리해 가장 최근 거래부터 돌려줍니다. */
+  out.sort(function (a, b) { if (a.date !== b.date) return a.date < b.date ? 1 : -1; return 0; });
+  return out.slice(0, limit);
 }
 
 /* ------------------------------------------------------------------ */
