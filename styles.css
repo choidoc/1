@@ -1450,3 +1450,43 @@ button {
   .visit-title .day { font-size: 21px; }
   .nav-btn { font-size: 10px; }
 }
+
+/* ---------------- 체크 기록 수정·삭제 버튼 ---------------- */
+
+.ck-acts {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+  align-self: flex-start;
+  margin-left: auto;
+}
+
+.ck-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ck-act svg { width: 13px; height: 13px; }
+.ck-act:active { background: var(--brand-soft); color: var(--brand-ink); border-color: var(--brand-soft-2); }
+
+.ck-act.del { color: var(--danger); border-color: #f4cdd7; background: #fff6f8; }
+.ck-act.del:active { background: var(--danger-soft); }
+
+.hist li .ck-acts { margin-top: -2px; }
+
+#editLevelPills { grid-template-columns: repeat(6, 1fr); gap: 5px; }
+#editLevelPills .pill { font-size: 13px; }

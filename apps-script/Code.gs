@@ -28,7 +28,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.2.3';
+var VERSION = '1.3.0';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -83,6 +83,8 @@ function doPost(e) {
     lock.waitLock(20000);
     try {
       if (action === 'createCheck') out = createCheck(body);
+      else if (action === 'updateCheck') out = updateCheck(body);
+      else if (action === 'deleteCheck') out = deleteCheck(body);
       else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
       else if (action === 'stopCustomer') out = stopCustomer(body);
       else if (action === 'clearUnpaid') out = clearUnpaid(body);
@@ -169,7 +171,7 @@ function recentChecks(limit) {
   var map = headerMap(sheet);
   var values = sheet.getRange(startRow, 1, n, sheet.getLastColumn()).getValues();
   var out = [];
-  for (var i = values.length - 1; i >= 0; i--) out.push(checkFromRow(values[i], map));
+  for (var i = values.length - 1; i >= 0; i--) out.push(checkFromRow(values[i], map, startRow + i));
   return out;
 }
 
@@ -181,7 +183,7 @@ function checksFor(code, limit) {
   var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
   var out = [];
   for (var i = values.length - 1; i >= 0 && out.length < limit; i--) {
-    if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) out.push(checkFromRow(values[i], map));
+    if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) out.push(checkFromRow(values[i], map, i + 2));
   }
   return out;
 }
@@ -282,6 +284,7 @@ function createCheck(body) {
     version: VERSION,
     time: nowIso(),
     record: {
+      row: check.getLastRow(),
       date: dateStr,
       weekday: weekday,
       code: code,
@@ -294,6 +297,272 @@ function createCheck(body) {
     },
     customer: updated
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ✏️ 체크 기록 수정·삭제                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 체크 기록 한 건 수정
+ * body = { code, row, date, meter, vessel, level, memo, orig: { date, meter, vessel, memo } }
+ * - row(시트 행 번호)와 orig(앱이 보던 원래 값)를 대조해 같은 행일 때만 고칩니다.
+ *   행 번호가 어긋났으면 같은 내용의 행을 찾아 하나뿐일 때만 고칩니다.
+ * - 원본 메모는 이름·용기상태·계량기를 앞에 붙인 형식이라 바뀐 값으로 다시 만듭니다.
+ *   다만 날짜만 바꾼 경우처럼 나머지가 그대로면 원래 메모를 그대로 둡니다.
+ * - 사용량은 이 기록 바로 앞 기록의 계량기로 다시 계산합니다.
+ * - 거래처현황 요약(최근체크일·최근계량기·용기상태·최근잔량)을 남은 기록 기준으로 다시 계산합니다.
+ */
+function updateCheck(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var found = findCheckRow(code, body);
+  var sheet = found.sheet, map = found.map, row = found.row;
+  var old = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getValues()[0];
+
+  var name = String(old[map['거래처명']] || body.name || '').trim();
+  var dateStr = body.date ? isoAny(body.date) : isoAny(old[map['일자']]);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error('날짜가 올바르지 않습니다: ' + body.date);
+
+  var meter = emptyToBlank(body.meter) === '' ? '' : num(body.meter);
+  if (meter !== '' && isNaN(Number(meter))) throw new Error('계량기가 숫자가 아닙니다: ' + body.meter);
+  var vessel = body.vessel === undefined || body.vessel === null
+    ? String(old[map['용기상태(○사용중·●사용전)']] || '')
+    : String(body.vessel).trim();
+  var level;
+  if (body.level === undefined) level = map['잔량(%)'] !== undefined ? num(old[map['잔량(%)']]) : '';
+  else level = emptyToBlank(body.level) === '' ? '' : (num(body.level) === '' ? '' : num(body.level));
+
+  var oldRaw = String(old[map['원본 메모']] || '');
+  var oldMeter = num(old[map['계량기']]);
+  var oldVessel = String(old[map['용기상태(○사용중·●사용전)']] || '');
+  var oldClean = cleanMemoText(oldRaw, name);
+  var memo = body.memo === undefined || body.memo === null ? oldClean : String(body.memo).trim();
+
+  var coreSame = sameNum(meter, oldMeter) && normVessel(vessel) === normVessel(oldVessel) && memo === oldClean;
+  var rawMemo = coreSame ? oldRaw : [name, vessel, meter !== '' ? '[' + meter + ']' : '', memo].filter(String).join(' ').trim();
+
+  var usage = '';
+  if (meter !== '') {
+    var prev = prevMeterFor(code, dateStr, row);
+    if (prev !== '') {
+      var diff = Math.round((Number(meter) - Number(prev)) * 1000) / 1000;
+      if (!isNaN(diff) && Math.abs(diff) < 100000) usage = diff;
+    }
+  }
+
+  sheet.getRange(row, map['일자'] + 1).setValue(dateStr);
+  if (map['요일'] !== undefined) sheet.getRange(row, map['요일'] + 1).setValue(weekdayKo(parseYmd(dateStr)));
+  sheet.getRange(row, map['거래처명'] + 1).setValue(name);
+  sheet.getRange(row, map['계량기'] + 1).setValue(meter);
+  sheet.getRange(row, map['용기상태(○사용중·●사용전)'] + 1).setValue(vessel);
+  sheet.getRange(row, map['원본 메모'] + 1).setValue(rawMemo);
+  if (map['잔량(%)'] !== undefined) sheet.getRange(row, map['잔량(%)'] + 1).setValue(level);
+  if (map['사용량'] !== undefined) sheet.getRange(row, map['사용량'] + 1).setValue(usage);
+
+  var updatedCustomer = recalcCustomerChecks(code);
+  var record = checkFromRow(sheet.getRange(row, 1, 1, sheet.getLastColumn()).getValues()[0], map, row);
+
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    row: row,
+    record: record,
+    customer: updatedCustomer
+  };
+}
+
+/**
+ * 체크 기록 한 건 삭제
+ * body = { code, row, orig: { date, meter, vessel, memo } }
+ * - 수정과 같은 대조를 거쳐 그 행만 지웁니다.
+ * - 지운 뒤 거래처현황 요약을 남은 기록 기준으로 다시 계산합니다 (남은 기록이 없으면 비웁니다).
+ */
+function deleteCheck(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var found = findCheckRow(code, body);
+  var sheet = found.sheet, map = found.map, row = found.row;
+  var old = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var record = checkFromRow(old, map, row);
+
+  sheet.deleteRow(row);
+
+  var updatedCustomer = recalcCustomerChecks(code);
+
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    row: row,
+    deleted: record,
+    customer: updatedCustomer
+  };
+}
+
+/** 앱이 보낸 row·orig와 맞는 체크 행을 찾습니다. 못 찾거나 여럿이면 멈춥니다. */
+function findCheckRow(code, body) {
+  var sheet = sh(CONFIG.checks);
+  var map = headerMap(sheet);
+  var last = sheet.getLastRow();
+  if (last < 2) throw new Error('체크 기록이 없습니다.');
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var orig = body.orig || {};
+  var has = function (k) { return Object.prototype.hasOwnProperty.call(orig, k); };
+
+  /* 식별은 거래처코드 + 날짜 + 계량기 + 용기상태로 합니다.
+     메모는 앱·시트에서 잘리는 일이 있어 식별에 쓰지 않습니다. */
+  function same(r) {
+    var rcode = String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim();
+    if (rcode !== code) return false;
+    if (has('date') && isoAny(r[map['일자']]) !== isoAny(orig.date)) return false;
+    if (has('meter') && !sameNum(num(r[map['계량기']]), num(orig.meter))) return false;
+    if (has('vessel') && normVessel(String(r[map['용기상태(○사용중·●사용전)']] || '')) !== normVessel(String(orig.vessel || ''))) return false;
+    return true;
+  }
+
+  var want = Number(body.row);
+  if (want >= 2 && want <= last && same(values[want - 2])) {
+    return { sheet: sheet, map: map, row: want };
+  }
+
+  var hits = [];
+  for (var i = 0; i < values.length; i++) if (same(values[i])) hits.push(i + 2);
+  if (hits.length === 1) return { sheet: sheet, map: map, row: hits[0] };
+  if (!hits.length) throw new Error('해당 체크 기록을 찾지 못했습니다. 앱에서 새로 고침한 뒤 다시 해 주세요.');
+  throw new Error('같은 내용의 체크 기록이 ' + hits.length + '건이라 어느 것인지 가릴 수 없습니다. 앱에서 새로 고침한 뒤 다시 해 주세요.');
+}
+
+/** 같은 거래처에서 dateStr·row보다 앞선 계량기 기록을 찾습니다. */
+function prevMeterFor(code, dateStr, row) {
+  var sheet = sh(CONFIG.checks);
+  var map = headerMap(sheet);
+  var last = sheet.getLastRow();
+  if (last < 2) return '';
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var bestDate = '', bestRow = -1, bestMeter = '';
+  for (var i = 0; i < values.length; i++) {
+    var r = values[i];
+    if (String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim() !== code) continue;
+    if (i + 2 === row) continue;
+    var m = num(r[map['계량기']]);
+    if (m === '') continue;
+    var d = isoAny(r[map['일자']]);
+    if (!d) continue;
+    if (d > dateStr || (d === dateStr && i + 2 > row)) continue;
+    if (!bestDate || d > bestDate || (d === bestDate && i + 2 > bestRow)) {
+      bestDate = d; bestRow = i + 2; bestMeter = m;
+    }
+  }
+  return bestMeter;
+}
+
+/**
+ * 거래처현황 요약을 그 거래처의 남은 체크 기록으로 다시 계산합니다.
+ * - 최근체크일: 가장 최근 기록의 날짜
+ * - 최근계량기·용기상태·최근잔량: 최근 기록부터 거슬러 올라가 값이 있는 가장 가까운 기록
+ * - 기록이 하나도 없으면 모두 빈 값으로
+ */
+function recalcCustomerChecks(code) {
+  var acct = sh(CONFIG.customers);
+  var amap = headerMap(acct);
+  var lastA = acct.getLastRow();
+  if (lastA < 2) return null;
+  var arows = acct.getRange(2, 1, lastA - 1, acct.getLastColumn()).getValues();
+  var rowIndex = -1;
+  for (var i = 0; i < arows.length; i++) {
+    if (String(arows[i][amap['거래처코드']] === null ? '' : arows[i][amap['거래처코드']]).trim() === code) { rowIndex = i + 2; break; }
+  }
+  if (rowIndex < 0) return null;
+
+  var sheet = sh(CONFIG.checks);
+  var map = headerMap(sheet);
+  var last = sheet.getLastRow();
+  var recs = [];
+  if (last >= 2) {
+    var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+    for (var j = 0; j < values.length; j++) {
+      var r = values[j];
+      if (String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim() !== code) continue;
+      recs.push({
+        date: isoAny(r[map['일자']]),
+        row: j + 2,
+        meter: num(r[map['계량기']]),
+        vessel: String(r[map['용기상태(○사용중·●사용전)']] || '').trim(),
+        level: map['잔량(%)'] !== undefined ? num(r[map['잔량(%)']]) : ''
+      });
+    }
+  }
+  recs.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return b.row - a.row;
+  });
+
+  var lastDate = recs.length ? recs[0].date : '';
+  var meter = '', vessel = '', level = '';
+  for (var k = 0; k < recs.length; k++) {
+    if (meter === '' && recs[k].meter !== '') meter = recs[k].meter;
+    if (vessel === '' && recs[k].vessel !== '') vessel = recs[k].vessel;
+    if (level === '' && recs[k].level !== '') level = recs[k].level;
+    if (meter !== '' && vessel !== '' && level !== '') break;
+  }
+
+  acct.getRange(rowIndex, amap['최근체크일'] + 1).setValue(lastDate);
+  acct.getRange(rowIndex, amap['최근계량기'] + 1).setValue(meter);
+  acct.getRange(rowIndex, amap['용기상태(○사용중·●사용전)'] + 1).setValue(vessel);
+  if (amap['최근잔량'] !== undefined) acct.getRange(rowIndex, amap['최근잔량'] + 1).setValue(level);
+
+  SpreadsheetApp.flush();
+  return customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], amap);
+}
+
+/** 원본 메모("이름 ○○|●● [1234] 메모")에서 사람이 쓴 메모만 남깁니다. 앱의 memoText와 같은 규칙입니다. */
+function cleanMemoText(raw, name) {
+  var m = String(raw || '').trim();
+  if (!m) return '';
+  var n = String(name || '').trim();
+  var base = n.split('(')[0].trim();
+  [n, base].forEach(function (p) {
+    if (p && m.indexOf(p) === 0) m = m.slice(p.length).trim();
+  });
+  m = m.replace(/^[○●|]+\s*\d*\s*%?\s*~?\s*/, '').trim();
+  m = m.replace(/^\[[^\]]*\]\s*/, '').trim();
+  m = m.replace(/[○●|]+\s*\d*\s*%?\s*~?\s*(\[[^\]]*\])?\s*$/, '').trim();
+  m = m.replace(/\[[^\]]*\]\s*$/, '').trim();
+  return m;
+}
+
+function emptyToBlank(v) {
+  if (v === null || v === undefined) return '';
+  return String(v).trim();
+}
+
+function sameNum(a, b) {
+  var ea = (a === '' || a === null || a === undefined);
+  var eb = (b === '' || b === null || b === undefined);
+  if (ea && eb) return true;
+  if (ea || eb) return false;
+  return Math.abs(Number(a) - Number(b)) < 0.0005;
+}
+
+function normVessel(v) {
+  return String(v || '').replace(/\s/g, '').replace(/[·\-]/g, '');
+}
+
+/** 날짜 셀이 Date·문자열·엑셀 일련번호 어느 것으로 와도 YYYY-MM-DD로 */
+function isoAny(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'number') {
+    if (v > 20000 && v < 80000) {
+      var d = new Date(Math.round((v - 25569) * 86400000));
+      if (!isNaN(d.getTime())) return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd');
+    }
+    return String(v);
+  }
+  return fmtDate(v);
 }
 
 /* ------------------------------------------------------------------ */
@@ -810,9 +1079,10 @@ function customerFromRow(r, map) {
   };
 }
 
-function checkFromRow(r, map) {
+function checkFromRow(r, map, row) {
   return {
-    date: fmtDate(r[map['일자']]),
+    row: row || 0,
+    date: isoAny(r[map['일자']]),
     weekday: String(r[map['요일']] || ''),
     code: String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim(),
     name: String(r[map['거래처명']] || ''),

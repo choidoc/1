@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.11';
+  var VERSION = '1.4.12';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -46,7 +46,11 @@
     stopCode: null,
     collectCode: null,
     collect: null,
-    visitDate: ''          // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
+    visitDate: '',         // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
+    editRef: null,         // 수정 중인 체크 기록
+    delRef: null,          // 삭제 확인 중인 체크 기록
+    ckMap: {},             // 화면에 그린 체크 기록 참조 (키 → 기록)
+    ckSeq: 0
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -70,7 +74,12 @@
       localStorage.setItem(KEY, JSON.stringify({
         v: 1,
         customers: state.customers,
-        checks: state.checks.slice(0, 1200),
+        checks: state.checks.slice(0, 1200).map(function (c) {
+          if (!c.__ck) return c;
+          var copy = Object.assign({}, c);
+          delete copy.__ck;
+          return copy;
+        }),
         collections: state.collections.slice(0, 400),
         outbox: state.outbox,
         meta: state.meta
@@ -186,19 +195,46 @@
     return (list || []).filter(function (c) { return !isStopped(c); });
   }
 
-  /* 자동 생성된 메모("거래처명 ○○|●● 100 [5391]")는 중복이라 화면에서 걷어냅니다 */
+  /* 자동 생성된 메모("거래처명 ○○|●● 100 [5391] ")는 이름·용기·계량기를 떼고 사람이 쓴 부분만 보여 줍니다 */
   function memoText(memo, name) {
-    var m = String(memo || '').trim();
+    var m = cleanMemo(memo, name);
+    var n = String(name || '').trim();
+    if (m && !/\s/.test(m) && n && (n.indexOf(m) >= 0 || m.indexOf(n) >= 0)) m = '';
+    return m;
+  }
+
+  /* 수정 시트에 채울 사람이 쓴 메모만 남깁니다. Code.gs 의 cleanMemoText 와 같은 규칙입니다. */
+  function cleanMemo(raw, name) {
+    var m = String(raw || '').trim();
     if (!m) return '';
     var n = String(name || '').trim();
     var base = n.split('(')[0].trim();
     [n, base].forEach(function (p) {
       if (p && m.indexOf(p) === 0) m = m.slice(p.length).trim();
     });
-    m = m.replace(/[○●|]+\s*\d*\s*(\[[^\]]*\])?$/, '').trim();
-    m = m.replace(/^\[[^\]]*\]$/, '').trim();
-    if (m && !/\s/.test(m) && n && (n.indexOf(m) >= 0 || m.indexOf(n) >= 0)) m = '';
+    m = m.replace(/^[○●|]+\s*\d*\s*%?\s*~?\s*/, '').trim();
+    m = m.replace(/^\[[^\]]*\]\s*/, '').trim();
+    m = m.replace(/[○●|]+\s*\d*\s*%?\s*~?\s*(\[[^\]]*\])?\s*$/, '').trim();
+    m = m.replace(/\[[^\]]*\]\s*$/, '').trim();
     return m;
+  }
+
+  /* 화면에 그린 체크 기록을 다시 찾을 수 있게 붙이는 임시 키 */
+  function ckRef(x) {
+    if (!x.__ck) { state.ckSeq += 1; x.__ck = 'k' + state.ckSeq; }
+    state.ckMap[x.__ck] = x;
+    return x.__ck;
+  }
+
+  function ckByKey(k) { return k ? state.ckMap[k] || null : null; }
+
+  function checkActs(x) {
+    return '<span class="ck-acts">' +
+      '<button class="ck-act" type="button" data-ck-edit="' + esc(ckRef(x)) + '" aria-label="이 체크 기록 수정">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m14 6 4 4"/></svg>수정</button>' +
+      '<button class="ck-act del" type="button" data-ck-del="' + esc(ckRef(x)) + '" aria-label="이 체크 기록 삭제">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></svg>삭제</button>' +
+      '</span>';
   }
 
   function dueInfo(c) {
@@ -591,6 +627,199 @@
     }
   }
 
+  /* ------------------------------ ✏️ 체크 기록 수정·삭제 ------------------------------ */
+
+  function openEditCheck(x) {
+    if (!x) return;
+    var c = findCustomer(x.code) || customerForCheck(x);
+    state.editRef = x;
+    state.editLevel = (x.level === '' || x.level == null) ? '' : String(x.level);
+    var name = x.name || (c && c.name) || '';
+    $('#editTitle').textContent = '체크 기록 수정';
+    $('#editSub').textContent = name + (x.date ? ' · ' + fmtDateKo(x.date) : '');
+    $('#editDate').value = isoFromAny(x.date) || todayISO();
+    $('#editMeter').value = (x.meter === '' || x.meter == null) ? '' : String(x.meter);
+    $('#editVessel').value = x.vessel || '';
+    $('#editMemo').value = cleanMemo(x.memo, name);
+    syncEditUI();
+    openSheet('#editSheet');
+  }
+
+  function syncEditUI() {
+    var lv = String(state.editLevel == null ? '' : state.editLevel);
+    $$('#editLevelPills .pill').forEach(function (b) {
+      var v = b.getAttribute('data-level');
+      b.setAttribute('aria-pressed', String(String(v) === String(lv)));
+    });
+    var raw = $('#editMeter').value.replace(/[^0-9.]/g, '');
+    var hint = $('#editUsageHint');
+    if (!hint) return;
+    var c = state.editRef ? (findCustomer(state.editRef.code) || customerForCheck(state.editRef)) : null;
+    var prev = c ? meterOf(c) : '';
+    if (raw === '') { hint.textContent = '계량기를 비우면 계량기 없는 기록이 됩니다'; return; }
+    if (prev === '' || prev == null) { hint.textContent = '직전 계량기가 없어 사용량을 계산할 수 없습니다'; return; }
+    var diff = Math.round((Number(raw) - Number(prev)) * 1000) / 1000;
+    hint.textContent = isNaN(diff) ? '직전 ' + fmtNum(prev) : '직전 ' + fmtNum(prev) + ' 대비 ' + (diff > 0 ? '+' : '') + fmtNum(diff) + ' (저장할 때 다시 계산됩니다)';
+  }
+
+  function saveEditCheck() {
+    var x = state.editRef;
+    if (!x) return;
+    var date = $('#editDate').value || isoFromAny(x.date) || todayISO();
+    var meterRaw = $('#editMeter').value.replace(/[^0-9.]/g, '');
+    var vessel = $('#editVessel').value.trim();
+    var level = state.editLevel === null || state.editLevel === undefined ? '' : String(state.editLevel);
+    var memo = $('#editMemo').value.trim();
+    var name = x.name || '';
+
+    var next = {
+      row: x.row || 0,
+      date: date,
+      weekday: weekdayKo(date),
+      code: String(x.code),
+      name: name,
+      meter: meterRaw === '' ? '' : Number(meterRaw),
+      vessel: vessel,
+      level: level === '' ? '' : Number(level),
+      memo: [name, vessel, meterRaw === '' ? '' : '[' + meterRaw + ']', memo].filter(String).join(' '),
+      source: x.source || '현장 체크 앱'
+    };
+
+    // 사용량은 시트가 이 기록 앞의 계량기로 다시 계산합니다 (화면에는 잠시 기존 값을 둡니다)
+    next.usage = x.usage;
+
+    var done = function (customer) {
+      applyCheckChange(x, next, false);
+      if (customer) {
+        var i = state.customers.findIndex(function (y) { return String(y.code) === String(customer.code); });
+        if (i >= 0) state.customers[i] = customer;
+      }
+      save();
+      closeSheet('#editSheet');
+      renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
+      if (state.detailCode && String(state.detailCode) === String(x.code)) refreshDetail(state.detailCode);
+      toast('체크 기록을 고쳤습니다', 'ok');
+    };
+
+    if (!x.row) {
+      // 시트에 아직 안 올라간 폰 기록 — 폰 안에서만 고칩니다
+      var item = pendingItemFor(x);
+      if (item) {
+        item.payload.date = date;
+        item.payload.meter = next.meter;
+        item.payload.vessel = vessel;
+        item.payload.level = next.level;
+        item.payload.memo = memo;
+      }
+      done(null);
+      return;
+    }
+    if (!state.meta.url) { toast('구글 시트 연결이 있어야 기록을 고칠 수 있습니다', 'warn'); return; }
+
+    var payload = {
+      action: 'updateCheck',
+      code: String(x.code),
+      row: Number(x.row) || 0,
+      date: date,
+      meter: next.meter,
+      vessel: vessel,
+      level: next.level,
+      memo: memo,
+      orig: { date: isoFromAny(x.date), meter: x.meter === '' || x.meter == null ? '' : x.meter, vessel: x.vessel || '', memo: x.memo || '' }
+    };
+    toast('시트에 고치는 중…');
+    apiPost(payload).then(function (r) {
+      if (r && r.ok) {
+        if (r.record) {
+          next.row = r.record.row || next.row;
+          next.date = isoFromAny(r.record.date) || next.date;
+          next.weekday = r.record.weekday || next.weekday;
+          next.meter = r.record.meter;
+          next.vessel = r.record.vessel || '';
+          next.level = r.record.level;
+          next.usage = r.record.usage;
+          next.memo = r.record.memo || '';
+        }
+        done(r.customer);
+      } else {
+        toast('고치지 못했습니다: ' + ((r && r.error) || '시트 응답 오류'), 'err');
+      }
+    }).catch(function (e) {
+      toast('고치지 못했습니다: ' + (e && e.message ? e.message : '연결을 확인해 주세요'), 'err');
+    });
+  }
+
+  function applyCheckChange(old, next, remove) {
+    var i = state.checks.indexOf(old);
+    if (i < 0 && old.row) {
+      i = state.checks.findIndex(function (y) { return Number(y.row) === Number(old.row) && String(y.code) === String(old.code); });
+    }
+    if (remove) {
+      if (i >= 0) state.checks.splice(i, 1);
+      delete state.ckMap[old.__ck];
+      return;
+    }
+    if (i >= 0) state.checks[i] = next; else state.checks.unshift(next);
+    if (old.__ck) { state.ckMap[old.__ck] = next; next.__ck = old.__ck; }
+  }
+
+  function pendingItemFor(x) {
+    return state.outbox.filter(function (o) {
+      return o.status === 'pending' && o.payload && o.payload.action === 'createCheck' &&
+        String(o.payload.code) === String(x.code) && isoFromAny(o.payload.date) === isoFromAny(x.date) &&
+        String(o.payload.meter === '' ? 'x' : o.payload.meter) === String(x.meter === '' ? 'x' : x.meter);
+    })[0] || null;
+  }
+
+  function openDeleteCheck(x) {
+    if (!x) return;
+    state.delRef = x;
+    $('#ckDelTitle').textContent = '체크 기록 삭제';
+    $('#ckDelSub').textContent = x.name || '';
+    $('#ckDelRow').textContent = [fmtDateKo(x.date), x.vessel || '용기 기록 없음',
+      (x.meter === '' || x.meter == null) ? '' : '계량기 ' + fmtNum(x.meter)].filter(String).join(' · ');
+    openSheet('#ckDelSheet');
+  }
+
+  function doDeleteCheck() {
+    var x = state.delRef;
+    if (!x) return;
+    var finish = function (customer) {
+      applyCheckChange(x, null, true);
+      if (customer) {
+        var i = state.customers.findIndex(function (y) { return String(y.code) === String(customer.code); });
+        if (i >= 0) state.customers[i] = customer;
+      }
+      save();
+      closeSheet('#ckDelSheet');
+      renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
+      if (state.detailCode && String(state.detailCode) === String(x.code)) refreshDetail(state.detailCode);
+      toast('체크 기록을 지웠습니다', 'ok');
+    };
+
+    if (!x.row) {
+      var item = pendingItemFor(x);
+      if (item) state.outbox = state.outbox.filter(function (o) { return o !== item; });
+      finish(null);
+      return;
+    }
+    if (!state.meta.url) { toast('구글 시트 연결이 있어야 기록을 지울 수 있습니다', 'warn'); return; }
+
+    var payload = {
+      action: 'deleteCheck',
+      code: String(x.code),
+      row: Number(x.row) || 0,
+      orig: { date: isoFromAny(x.date), meter: x.meter === '' || x.meter == null ? '' : x.meter, vessel: x.vessel || '', memo: x.memo || '' }
+    };
+    toast('시트에서 지우는 중…');
+    apiPost(payload).then(function (r) {
+      if (r && r.ok) finish(r.customer);
+      else toast('지우지 못했습니다: ' + ((r && r.error) || '시트 응답 오류'), 'err');
+    }).catch(function (e) {
+      toast('지우지 못했습니다: ' + (e && e.message ? e.message : '연결을 확인해 주세요'), 'err');
+    });
+  }
+
   /* ------------------------------ 💰 수금 기록 ------------------------------ */
 
   function amountNumber(v) {
@@ -773,17 +1002,21 @@
     renderDetail(c, null);
     openSheet('#detailSheet');
 
-    if (state.meta.url) {
-      apiGet('action=customer&code=' + encodeURIComponent(code)).then(function (d) {
-        if (!d || !d.ok) return;
-        if (d.customer) {
-          var i = state.customers.findIndex(function (x) { return String(x.code) === String(code); });
-          if (i >= 0) state.customers[i] = d.customer;
-          renderDetail(d.customer, d);
-          save(); renderList();
-        }
-      }).catch(function () { /* 오프라인: 폰에 있는 기록만 보여줌 */ });
-    }
+    if (state.meta.url) refreshDetail(code);
+  }
+
+  /* 시트에서 이 거래처의 체크·거래를 다시 받아 상세를 다시 그립니다 */
+  function refreshDetail(code) {
+    if (!state.meta.url) return Promise.resolve();
+    return apiGet('action=customer&code=' + encodeURIComponent(code)).then(function (d) {
+      if (!d || !d.ok) return;
+      if (d.customer) {
+        var i = state.customers.findIndex(function (x) { return String(x.code) === String(code); });
+        if (i >= 0) state.customers[i] = d.customer;
+        renderDetail(d.customer, d);
+        save(); renderList();
+      }
+    }).catch(function () { /* 오프라인: 폰에 있는 기록만 보여줌 */ });
   }
 
   function renderDetail(c, remote) {
@@ -871,7 +1104,8 @@
         html += '<li><span class="d">' + esc(fmtDateShort(x.date)) + '</span><span class="b">' +
           '<div class="main">' + (x.vessel ? esc(x.vessel) : '용기 기록 없음') +
           (x.meter !== '' && x.meter != null ? ' · <span style="font-variant-numeric:tabular-nums">' + fmtNum(x.meter) + '</span>' : '') + '</div>' +
-          (sub.length ? '<div class="sub">' + esc(sub.join(' · ')) + '</div>' : '') + '</span></li>';
+          (sub.length ? '<div class="sub">' + esc(sub.join(' · ')) + '</div>' : '') + '</span>' +
+          checkActs(x) + '</li>';
       });
       html += '</ul>';
     }
@@ -1032,6 +1266,7 @@
             (memo ? '<div class="log-memo">' + esc(memo) + '</div>' : '') +
           '</div>' +
           (isPending ? '<span class="state-tag">대기</span>' : '<span class="state-tag done">저장됨</span>') +
+          checkActs(c) +
         '</div>';
       });
       html += '</div>';
@@ -1136,6 +1371,7 @@
           (c.source ? '<div class="vsrc">' + srcSvg + esc(c.source) + '</div>' : '') +
         '</div>' +
         (phone ? '<button class="vtel" data-tel="' + esc(c.code) + '" aria-label="' + esc(c.name) + ' 전화">' + telSvg + '</button>' : '') +
+        checkActs(c) +
       '</div>';
     });
     html += '</div>';
@@ -1371,6 +1607,7 @@
 
   function normalizeCheck(c) {
     return {
+      row: Number(c.row) || 0,
       date: isoFromAny(c.date || c['일자'] || ''),
       weekday: c.weekday || c['요일'] || '',
       code: String(c.code != null ? c.code : c['거래처코드'] || ''),
@@ -1485,12 +1722,17 @@
 
   /* ------------------------------ 시트 열기/닫기 ------------------------------ */
 
+  var sheetZ = 60;
+
   function openSheet(sel) {
+    var el = $(sel);
+    sheetZ += 1;
+    el.style.zIndex = String(sheetZ);   // 나중에 연 시트가 위에 오게
     $('#scrim').classList.add('open');
-    $(sel).classList.add('open');
+    el.classList.add('open');
     document.body.style.overflow = 'hidden';
-    var el = $(sel).querySelector('button, a, input');
-    if (el) setTimeout(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }, 200);
+    var first = el.querySelector('button, a, input');
+    if (first) setTimeout(function () { try { first.focus({ preventScroll: true }); } catch (e) {} }, 200);
   }
 
   function closeSheet(sel) {
@@ -1502,7 +1744,8 @@
   }
 
   function closeAllSheets() {
-    $$('.sheet').forEach(function (s) { s.classList.remove('open'); });
+    $$('.sheet').forEach(function (s) { s.classList.remove('open'); s.style.zIndex = ''; });
+    sheetZ = 60;
     $('#scrim').classList.remove('open');
     document.body.style.overflow = '';
   }
@@ -1708,6 +1951,33 @@
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
 
+    // ✏️ 체크 기록 수정·삭제 (기록 목록·방문 목록·상세 어디서든)
+    document.addEventListener('click', function (e) {
+      var ed = e.target.closest('[data-ck-edit]');
+      if (ed) { e.preventDefault(); openEditCheck(ckByKey(ed.getAttribute('data-ck-edit'))); return; }
+      var dl = e.target.closest('[data-ck-del]');
+      if (dl) { e.preventDefault(); openDeleteCheck(ckByKey(dl.getAttribute('data-ck-del'))); return; }
+    });
+
+    $('#editClose').addEventListener('click', function () { closeSheet('#editSheet'); });
+    $('#editCancel').addEventListener('click', function () { closeSheet('#editSheet'); });
+    $('#editSave').addEventListener('click', saveEditCheck);
+    $('#editMeter').addEventListener('input', function () {
+      var n = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+      if (n !== this.value) this.value = n;
+      syncEditUI();
+    });
+    $('#editLevelPills').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-level]');
+      if (!b) return;
+      var v = b.getAttribute('data-level');
+      state.editLevel = String(state.editLevel) === String(v) ? '' : v;
+      syncEditUI();
+    });
+    $('#ckDelClose').addEventListener('click', function () { closeSheet('#ckDelSheet'); });
+    $('#ckDelCancel').addEventListener('click', function () { closeSheet('#ckDelSheet'); });
+    $('#ckDelConfirm').addEventListener('click', doDeleteCheck);
+
     // 🚫 거래중지 확인
     $('#stopClose').addEventListener('click', function () { closeSheet('#stopSheet'); });
     $('#stopCancel').addEventListener('click', function () { closeSheet('#stopSheet'); });
@@ -1719,6 +1989,7 @@
     $('#visitToday').addEventListener('click', function () { setVisitDate(todayISO()); });
     $('#visitDate').addEventListener('change', function () { setVisitDate(this.value || todayISO()); });
     $('#visitList').addEventListener('click', function (e) {
+      if (e.target.closest('[data-ck-edit],[data-ck-del]')) return;
       var tel = e.target.closest('[data-tel]');
       if (tel) {
         var c = findCustomer(tel.getAttribute('data-tel'));
@@ -1731,6 +2002,7 @@
 
     // 기록 탭에서 항목 누르면 상세
     $('#logList').addEventListener('click', function (e) {
+      if (e.target.closest('[data-ck-edit],[data-ck-del]')) return;
       var item = e.target.closest('.log-item');
       if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
     });
