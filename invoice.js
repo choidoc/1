@@ -506,7 +506,7 @@
     right(g, '(인)', X.x1 - 18, sy2, 15);
 
     /* ── 계좌 안내 · 절취 점선 ──────────────────────────────── */
-    left(g, SUPPLIER.account, X.x0 + 2, bot + 26, 15);
+    left(g, SUPPLIER.account, X.x0 + 2, bot + 29, 19, '700', '#12203a');
 
     g.save();
     g.strokeStyle = '#5a5a5a';
