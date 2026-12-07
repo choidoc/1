@@ -2060,7 +2060,9 @@
     });
     $('#checkDate').addEventListener('change', function () {
       if (!state.check) return;
-      state.check.date = this.value || todayISO();
+      var v = String(this.value || '');
+      // 날짜 칸이 반쯤 지워진 값이면 오늘로 되돌린다 (말일 계산이 빈 값이 되지 않게)
+      state.check.date = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : todayISO();
       resetMonthlyDefault();
       updateMonthly();
     });
