@@ -5,7 +5,7 @@
    폰(APK/WebView)의 HTTP 캐시까지 건너뛰려고 no-store 로 요청하므로,
    웹 코드를 고쳐 올리면 앱을 다시 깔지 않아도 다음에 열 때 바로 새 화면이 뜹니다.
    인터넷이 끊기면 마지막으로 받아 둔 화면으로 동작합니다. */
-const VERSION = 'swgas-v1.4.10';
+const VERSION = 'swgas-v1.4.11';
 const SHELL = [
   './',
   './index.html',

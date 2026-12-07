@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.10';
+  var VERSION = '1.4.11';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -44,7 +44,6 @@
     check: null,
     detailCode: null,
     stopCode: null,
-    clearCode: null,
     collectCode: null,
     collect: null,
     visitDate: ''          // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
@@ -757,81 +756,6 @@
     }
   }
 
-  /* ------------------------------ 🧹 미수금 삭제 ------------------------------ */
-
-  function openClear(code) {
-    var c = findCustomer(code);
-    if (!c) return;
-    state.clearCode = String(code);
-    var unpaid = Number(c.unpaid || 0);
-    $('#clearSub').textContent = '미수금 삭제 확인';
-    $('#clearName').textContent = c.name + (c.address ? ' · ' + c.address : '');
-    $('#clearUnpaid').textContent = unpaid > 0
-      ? '남은 미수금 ' + fmtNum(unpaid) + '원 → 0원'
-      : (unpaid < 0 ? '선수금 ' + fmtNum(-unpaid) + '원 → 0원으로 정리' : '미수금 없음');
-    $('#clearUnpaid').className = 'stop-unpaid' + (unpaid ? ' has' : '');
-    $('#clearConfirm').disabled = !unpaid;
-    $('#clearConfirm').textContent = unpaid ? '미수금 삭제' : '미수금 없음';
-    openSheet('#clearSheet');
-  }
-
-  /* 확인을 누르면 폰에 먼저 반영하고(미수금 0원, 거래처는 유지) 시트로 보낸다 */
-  function doClear() {
-    var c = findCustomer(state.clearCode);
-    closeSheet('#clearSheet');
-    if (!c) return;
-    var date = todayISO();
-    var name = c.name;
-    var unpaid = Number(c.unpaid || 0);
-    if (!unpaid) { toast('미수금이 없습니다', 'warn'); return; }
-
-    if (unpaid > 0) {
-      // 미수금을 수금으로 돌려 0원으로 (시트의 clearUnpaid 와 같은 계산)
-      c.collected = Number(c.collected || 0) + unpaid;
-      c.unpaid = 0;
-      state.collections.unshift({
-        id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
-        createdAt: new Date().toISOString(),
-        date: date, code: String(c.code), name: name,
-        amount: unpaid, method: '미수금 삭제', memo: '미수 정리'
-      });
-      addTxLocal(c.code, {
-        date: date, type: '수금', item: '수금', spec: '', qty: '', price: '',
-        amount: unpaid, memo: '미수금 삭제'
-      });
-    } else {
-      // 선수금(미수금 음수) — 누적수금을 누적매출과 맞춰 0원으로
-      c.collected = Number(c.sales || 0);
-      c.unpaid = 0;
-      addTxLocal(c.code, {
-        date: date, type: '조정', item: '조정', spec: '', qty: '', price: '',
-        amount: -unpaid, memo: '미수금 삭제(선수금 정리)'
-      });
-    }
-
-    state.outbox.push({
-      id: 'o' + Date.now() + Math.random().toString(36).slice(2, 7),
-      createdAt: new Date().toISOString(),
-      status: 'pending',
-      payload: { action: 'clearUnpaid', code: String(c.code), name: name, date: date }
-    });
-    save();
-
-    renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
-    // 거래처는 그대로 남으므로 상세를 닫지 않고 다시 그린다
-    if (state.detailCode && String(state.detailCode) === String(c.code) && $('#detailSheet').classList.contains('open')) {
-      renderDetail(findCustomer(c.code), null);
-    }
-
-    var doneText = name + ' 미수금 ' + fmtNum(Math.abs(unpaid)) + '원 삭제 · 거래처 유지';
-    if (!state.meta.url) {
-      toast(doneText + ' (폰에만 저장)', 'warn');
-    } else {
-      toast(doneText, 'ok');
-      flushOutbox();
-    }
-  }
-
   function addTxLocal(code, tx) {
     var key = String(code);
     var list = state.txCache[key];
@@ -988,14 +912,9 @@
 
     // 화면 맨 하단 — 거래를 그만둔 곳을 정리하는 자리
     if (!stopped) {
-      var unpaidNow = Number(c.unpaid || 0);
       html += '<div class="stop-zone">' +
-        '<div class="stop-row">' +
         '<button class="btn danger" id="detailStop" type="button">🚫 거래중지</button>' +
-        '<button class="btn clear-unpaid' + (unpaidNow ? '' : ' off') + '" id="detailClear" type="button">🧹 미수금 삭제</button>' +
-        '</div>' +
-        '<div class="stop-help">거래를 그만둔 곳이면 누르세요. 남은 미수금은 수금으로 정리되어 0원이 되고, 목록·검색에서 숨겨집니다.' +
-        (unpaidNow ? ' · 미수금만 지우려면 옆의 미수금 삭제를 누르세요.' : '') + '</div>' +
+        '<div class="stop-help">거래를 그만둔 곳이면 누르세요. 남은 미수금은 수금으로 정리되어 0원이 되고, 목록·검색에서 숨겨집니다.</div>' +
         '</div>';
     }
 
@@ -1007,11 +926,6 @@
     if (dcol) dcol.onclick = function () { openCollect(c.code); };
     var dstop = $('#detailStop');
     if (dstop) dstop.onclick = function () { openStop(c.code); };
-    var dclear = $('#detailClear');
-    if (dclear) dclear.onclick = function () {
-      if (!Number(c.unpaid || 0)) return toast('미수금이 없습니다', 'warn');
-      openClear(c.code);
-    };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     var dinv = $('#detailInvoice');
     if (dinv) dinv.onclick = function () {
@@ -1798,11 +1712,6 @@
     $('#stopClose').addEventListener('click', function () { closeSheet('#stopSheet'); });
     $('#stopCancel').addEventListener('click', function () { closeSheet('#stopSheet'); });
     $('#stopConfirm').addEventListener('click', doStop);
-
-    // 🧹 미수금 삭제 확인
-    $('#clearClose').addEventListener('click', function () { closeSheet('#clearSheet'); });
-    $('#clearCancel').addEventListener('click', function () { closeSheet('#clearSheet'); });
-    $('#clearConfirm').addEventListener('click', doClear);
 
     // 방문 기록 탭
     $('#visitPrev').addEventListener('click', function () { shiftVisitDate(-1); });
