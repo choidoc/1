@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.13';
+  var VERSION = '1.4.14';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -164,6 +164,13 @@
     var d = parseDate(s);
     if (!d) return '—';
     return d.getFullYear() + '. ' + (d.getMonth() + 1) + '. ' + d.getDate() + '.';
+  }
+
+  /* '11/30' — 말일 검침 날짜를 짧게 */
+  function fmtMonthDay(s) {
+    var d = parseDate(s);
+    if (!d) return '';
+    return (d.getMonth() + 1) + '/' + d.getDate();
   }
 
   function fmtNum(n) {
@@ -582,6 +589,24 @@
     return info;
   }
 
+  /* 스위치가 꺼져 있어도 직전 말일 검침 대비 사용량을 바로 보여 준다 */
+  function monthlyUsageLine(c, meterRaw) {
+    var prev = '';
+    var prevN = Number(c && c.lastReading);
+    if (c && c.lastReading !== '' && c.lastReading != null && !isNaN(prevN)) prev = prevN;
+    var md = fmtMonthDay(c && c.lastReadingDate);
+    if (prev === '') return '직전 말일 검침이 없어 사용량을 계산할 수 없습니다';
+    var base = '직전 말일(' + (md ? md + ' · ' : '') + fmtNum(prev) + ') 대비 ';
+    var raw = String(meterRaw || '').replace(/[^0-9.]/g, '');
+    if (raw === '') return base + '사용량 — 계량기를 입력하면 바로 계산됩니다';
+    var qty = Math.round((Number(raw) - prev) * 1000) / 1000;
+    if (!(qty > 0)) return base + '사용량 — 계량기가 직전 지침보다 작습니다';
+    var line = base + '사용량 <b class="mp-use">+' + fmtNum(qty) + ' m³</b>';
+    var price = monthlyPrice(c);
+    if (price > 0) line += ' · <span class="mp-unit">단가 ' + fmtNum(price) + '원/m³</span>';
+    return line;
+  }
+
   function updateMonthly() {
     var c = findCustomer(state.checkCode);
     if (!c || String(c.kind || '') !== '매달') return;
@@ -594,8 +619,8 @@
       card.hidden = true;
       priceWrap.hidden = true;
       note.hidden = false;
-      note.className = 'mp-note';
-      note.textContent = '월말 정산을 켜면 이번 계량기를 그 달 말일 매출로 반영합니다';
+      note.className = 'mp-note mp-live';
+      note.innerHTML = monthlyUsageLine(c, $('#meterInput').value);
       return;
     }
     var info = monthlyInfo(c, $('#meterInput').value, state.check.date);
@@ -1237,15 +1262,20 @@
       html += '<ul class="hist tx-row">';
       txAll.slice(0, 12).forEach(function (t) {
         var amt = Number(t.amount || 0);
-        var vol = String(t.spec || '').replace(/\s/g, '') === 'm³' || /저압/.test(String(t.item || ''));
+        var spec = String(t.spec || '').replace(/\s/g, '').toLowerCase();
+        var vol = spec === 'm³' || spec === 'm3' || /저압/.test(String(t.item || ''));
         if (vol && String(t.type || '') !== '수금') {
-          // 📅 체적 매출은 사용량(m³)과 검침 지침을 앞줄에 크게 보여 준다
-          var q = (t.qty === '' || t.qty == null) ? '' : fmtNum(t.qty);
+          // 📅 체적 매출은 사용량(m³)·검침 지침·단가를 한 줄에 함께 보여 준다
+          var q = txQty(t);
+          var sub = [];
+          if (t.memo) sub.push('지침 ' + t.memo);
+          if (t.price !== '' && t.price != null && Number(t.price) > 0) sub.push('단가 ' + fmtNum(t.price) + '원');
+          sub.push('매출');
           html += '<li class="vol"><span class="d">' + esc(fmtDateShort(t.date)) + '</span>' +
             '<span class="b"><div class="main">' +
-              (q ? '<b class="q">' + esc(q) + '</b><span class="u">m³</span>' : '<span class="u">체적</span>') +
+              (q !== '' ? '<b class="q">' + esc(fmtNum(q)) + '</b><span class="u">m³</span>' : '<span class="u">체적</span>') +
               '<span class="tag">' + esc(t.item || '') + '</span></div>' +
-            '<div class="sub">' + (t.memo ? '지침 ' + esc(t.memo) + ' · ' : '') + '매출</div></span>' +
+            '<div class="sub">' + esc(sub.join(' · ')) + '</div></span>' +
             '<span class="amt out">' + fmtNum(amt) + '</span></li>';
           return;
         }
@@ -1298,6 +1328,16 @@
       if (!c.phone) return toast('연락처가 없습니다', 'warn');
       location.href = 'tel:' + digits(c.phone.split('/')[0]);
     };
+  }
+
+  /* 체적 매출 한 줄의 사용량 — 수량 칸이 비면 메모의 '전~후' 지침 차이로 계산 */
+  function txQty(t) {
+    var q = (t.qty === '' || t.qty == null) ? '' : Number(t.qty);
+    if (q !== '' && !isNaN(q) && q > 0) return q;
+    var m = String(t.memo || '').match(/(\d+(?:\.\d+)?)\s*[~\-–]\s*(\d+(?:\.\d+)?)/);
+    if (!m) return '';
+    var d = Math.round((Number(m[2]) - Number(m[1])) * 1000) / 1000;
+    return d > 0 ? d : '';
   }
 
   function row(k, v) {

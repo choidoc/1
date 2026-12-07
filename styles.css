@@ -983,6 +983,9 @@ button {
 .mp-line.total > b { color: var(--brand-ink); font-size: 18px; }
 .mp-note { margin-top: 8px; font-size: 13px; color: var(--text-2); }
 .mp-note.warn { color: var(--warn); }
+.mp-note.mp-live { font-variant-numeric: tabular-nums; }
+.mp-note .mp-use { color: var(--brand-ink); font-weight: 800; font-size: 15px; white-space: nowrap; }
+.mp-note .mp-unit { white-space: nowrap; }
 .mp-price { margin-top: 8px; }
 
 .side {
