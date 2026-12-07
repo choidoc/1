@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.12';
+  var VERSION = '1.4.13';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -229,11 +229,10 @@
   function ckByKey(k) { return k ? state.ckMap[k] || null : null; }
 
   function checkActs(x) {
+    // 삭제 버튼은 화면에서 뺐습니다(수정만 남김). deleteCheck 는 Apps Script 쪽에 그대로 있습니다.
     return '<span class="ck-acts">' +
       '<button class="ck-act" type="button" data-ck-edit="' + esc(ckRef(x)) + '" aria-label="이 체크 기록 수정">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m14 6 4 4"/></svg>수정</button>' +
-      '<button class="ck-act del" type="button" data-ck-del="' + esc(ckRef(x)) + '" aria-label="이 체크 기록 삭제">' +
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></svg>삭제</button>' +
       '</span>';
   }
 
@@ -505,7 +504,11 @@
       right: { state: pv.right.count ? pv.right.state : 'X', count: pv.right.count || 2 },
       size: pv.size || '',
       level: (c.level === '' || c.level == null) ? null : Number(c.level),
-      meter: ''
+      meter: '',
+      date: todayISO(),
+      monthly: false,
+      monthlyTouched: false,
+      price: ''
     };
 
     $('#checkTitle').textContent = c.name;
@@ -514,9 +517,99 @@
     $('#prevMeter').textContent = prev !== '' ? '직전 ' + fmtNum(prev) : '직전 기록 없음';
     $('#meterInput').value = '';
     $('#memoInput').value = '';
+    $('#checkDate').value = state.check.date;
+    $('#monthlyPrice').value = '';
+    $('#monthlyBlock').hidden = String(c.kind || '') !== '매달';
+    $('#checkDateHint').textContent = String(c.kind || '') === '매달' ? '25일~말일 = 월말 정산' : '';
+    resetMonthlyDefault();
     syncCheckUI();
 
     openSheet('#checkSheet');
+  }
+
+  /* ---------------------------- 📅 월말 정산 ---------------------------- */
+
+  /* 그 달의 말일을 YYYY-MM-DD로 */
+  function monthEndISO(dateStr) {
+    var m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    var d = new Date(Number(m[1]), Number(m[2]), 0);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function checkDayOf(dateStr) {
+    var m = String(dateStr || '').match(/^\d{4}-\d{2}-(\d{2})$/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  /* 매달 거래처 · 체크 날짜가 25일 이상이면 자동 ON, 아니면 OFF (사용자가 바꾼 뒤엔 그 값을 지킨다) */
+  function resetMonthlyDefault() {
+    var c = findCustomer(state.checkCode);
+    if (!c || String(c.kind || '') !== '매달') { state.check.monthly = false; return; }
+    if (state.check.monthlyTouched) return;
+    state.check.monthly = checkDayOf(state.check.date || todayISO()) >= 25;
+  }
+
+  /* 단가 — 없으면 직접 넣은 값, 있으면 시트의 체적단가 */
+  function monthlyPrice(c) {
+    var typed = Number(String(state.check.price || '').replace(/[^0-9]/g, ''));
+    if (typed > 0) return typed;
+    var stored = Number(c && c.unitPrice);
+    return stored > 0 ? stored : 0;
+  }
+
+  /* 미리보기 계산 — { date, prev, meter, qty, price, amount, item, memo, needPrice, reason } */
+  function monthlyInfo(c, meterRaw, dateStr) {
+    var info = {
+      date: monthEndISO(dateStr || todayISO()),
+      prev: '', meter: '', qty: '', price: monthlyPrice(c), amount: '', memo: '',
+      item: c && String(c.priceBasis || '').indexOf('준저압') >= 0 ? '준저압' : '저압',
+      needPrice: false, reason: ''
+    };
+    var prevN = Number(c && c.lastReading);
+    if (c && c.lastReading !== '' && c.lastReading != null && !isNaN(prevN)) info.prev = prevN;
+    var meter = Number(String(meterRaw || '').replace(/[^0-9.]/g, ''));
+    if (String(meterRaw || '').replace(/[^0-9.]/g, '') !== '' && !isNaN(meter)) info.meter = meter;
+
+    if (!info.price) info.needPrice = true;
+    if (info.meter === '') { info.reason = '계량기를 입력하면 말일 매출을 계산합니다'; return info; }
+    if (info.prev === '') { info.reason = '직전 말일 검침이 없어 계산할 수 없습니다'; return info; }
+    info.qty = Math.round((info.meter - info.prev) * 1000) / 1000;
+    if (!(info.qty > 0)) { info.reason = '이번 계량기가 직전 말일 지침(' + fmtNum(info.prev) + ')보다 작거나 같습니다'; return info; }
+    if (!info.price) { info.reason = '체적단가가 비어 있습니다 — 단가를 넣어 주세요'; return info; }
+    info.amount = Math.round(info.qty * info.price);
+    info.memo = info.prev + '~' + info.meter;
+    return info;
+  }
+
+  function updateMonthly() {
+    var c = findCustomer(state.checkCode);
+    if (!c || String(c.kind || '') !== '매달') return;
+    var on = !!state.check.monthly;
+    $('#monthlySwitch').checked = on;
+    var card = $('#monthlyPreview');
+    var note = $('#mpNote');
+    var priceWrap = $('#mpPriceWrap');
+    if (!on) {
+      card.hidden = true;
+      priceWrap.hidden = true;
+      note.hidden = false;
+      note.className = 'mp-note';
+      note.textContent = '월말 정산을 켜면 이번 계량기를 그 달 말일 매출로 반영합니다';
+      return;
+    }
+    var info = monthlyInfo(c, $('#meterInput').value, state.check.date);
+    card.hidden = false;
+    $('#mpRange').textContent = info.prev === '' ? '직전 말일 검침 없음'
+      : fmtNum(info.prev) + (info.meter === '' ? ' → —' : ' → ' + fmtNum(info.meter));
+    $('#mpUsage').textContent = info.qty === '' ? '—' : fmtNum(info.qty) + ' m³';
+    $('#mpPrice').textContent = info.price ? fmtNum(info.price) + '원/m³' : '단가 없음';
+    $('#mpAmount').textContent = info.amount === '' ? '—' : fmtNum(info.amount) + '원';
+    $('#mpDate').textContent = info.date ? fmtDateKo(info.date) + ' 매출' : '—';
+    priceWrap.hidden = !info.needPrice;
+    note.hidden = !info.reason;
+    note.className = 'mp-note' + (info.reason ? ' warn' : '');
+    note.textContent = info.reason;
   }
 
   function syncCheckUI() {
@@ -535,6 +628,7 @@
       b.setAttribute('aria-pressed', String(v.level !== null && String(b.getAttribute('data-level')) === String(v.level)));
     });
     updateUsage();
+    updateMonthly();
   }
 
   function updateUsage() {
@@ -578,10 +672,24 @@
     var vessel = buildVessel(v);
     var level = v.level;
 
-    var date = todayISO();
+    var date = $('#checkDate').value || todayISO();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = todayISO();
     var prev = meterOf(c);
     var usage = (meterRaw !== '' && prev !== '' && prev != null)
       ? Math.round((Number(meterRaw) - Number(prev)) * 1000) / 1000 : '';
+
+    // 📅 월말 정산 — 매달 거래처에서 스위치가 쳐 있으면 그 달 말일 매출을 함께 만든다
+    var monthly = String(c.kind || '') === '매달' && !!state.check.monthly;
+    var mInfo = null;
+    if (monthly) {
+      if (meterRaw === '') { toast('월말 정산은 계량기 숫자가 있어야 합니다', 'warn'); return; }
+      mInfo = monthlyInfo(c, meterRaw, date);
+      if (mInfo.prev === '' || !mInfo.price) {
+        toast(mInfo.reason || '월말 정산을 할 수 없습니다', 'warn');
+        $('#meterInput').focus();
+        return;
+      }
+    }
 
     var rec = {
       date: date,
@@ -609,6 +717,12 @@
       status: 'pending',
       payload: { action: 'createCheck', code: String(c.code), name: c.name, date: date, meter: rec.meter, vessel: vessel, level: rec.level, memo: memo }
     };
+    if (monthly) {
+      item.payload.monthlySettlement = true;
+      item.payload.unitPrice = mInfo.price;
+      rec.monthly = true;
+      rec.settleDate = mInfo.date;
+    }
     state.outbox.push(item);
     save();
 
@@ -620,9 +734,11 @@
     renderSettings();
 
     if (!state.meta.url) {
-      toast('폰에 저장했습니다 · 시트는 아직 연결 전', 'warn');
+      toast('폰에 저장했습니다 · 시트는 아직 연결 전' + (monthly ? ' (월말 정산은 시트 연결 뒤 반영)' : ''), 'warn');
     } else {
-      toast('저장했습니다 · 시트로 올리는 중', 'ok');
+      toast(monthly
+        ? '저장했습니다 · ' + fmtDateKo(mInfo.date) + ' 매출 ' + fmtNum(mInfo.amount) + '원 반영 중'
+        : '저장했습니다 · 시트로 올리는 중', 'ok');
       flushOutbox();
     }
   }
@@ -1121,6 +1237,18 @@
       html += '<ul class="hist tx-row">';
       txAll.slice(0, 12).forEach(function (t) {
         var amt = Number(t.amount || 0);
+        var vol = String(t.spec || '').replace(/\s/g, '') === 'm³' || /저압/.test(String(t.item || ''));
+        if (vol && String(t.type || '') !== '수금') {
+          // 📅 체적 매출은 사용량(m³)과 검침 지침을 앞줄에 크게 보여 준다
+          var q = (t.qty === '' || t.qty == null) ? '' : fmtNum(t.qty);
+          html += '<li class="vol"><span class="d">' + esc(fmtDateShort(t.date)) + '</span>' +
+            '<span class="b"><div class="main">' +
+              (q ? '<b class="q">' + esc(q) + '</b><span class="u">m³</span>' : '<span class="u">체적</span>') +
+              '<span class="tag">' + esc(t.item || '') + '</span></div>' +
+            '<div class="sub">' + (t.memo ? '지침 ' + esc(t.memo) + ' · ' : '') + '매출</div></span>' +
+            '<span class="amt out">' + fmtNum(amt) + '</span></li>';
+          return;
+        }
         html += '<li><span class="d">' + esc(fmtDateShort(t.date)) + '</span>' +
           '<span class="b"><div class="main">' + esc(t.item || '-') + (t.spec ? ' ' + esc(t.spec) : '') + '</div>' +
           '<div class="sub">' + esc(t.type) + (t.memo ? ' · ' + esc(t.memo) : '') + '</div></span>' +
@@ -1477,6 +1605,15 @@
             if (r.customer) {
               var i = state.customers.findIndex(function (x) { return String(x.code) === String(o.payload.code); });
               if (i >= 0) state.customers[i] = r.customer;
+            }
+            // 📅 월말 정산 결과 — 말일 매출이 생겼으면 상세 화면에도 바로 보이게
+            var st = r.settlement;
+            if (st && st.ok) {
+              addTxLocal(o.payload.code, { date: st.date, type: '매출', item: st.item, spec: 'm³',
+                qty: st.qty, price: st.price, amount: st.amount, memo: st.memo });
+              toast(fmtDateKo(st.date) + ' 매출 ' + fmtNum(st.amount) + '원을 올렸습니다 (' + st.memo + ')', 'ok');
+            } else if (st && st.ok === false && st.reason) {
+              toast('월말 정산 미반영: ' + st.reason, 'warn');
             }
           } else {
             // 시트가 거절한 기록도 지우지 않고 '대기'로 남겨, 앱 스크립트를 새 버전으로 배포한 뒤 다시 올라가게 한다
@@ -1905,7 +2042,28 @@
       syncCollectUI();
     });
 
-    $('#meterInput').addEventListener('input', updateUsage);
+    $('#meterInput').addEventListener('input', function () { updateUsage(); updateMonthly(); });
+
+    // 📅 월말 정산 스위치·단가·날짜
+    $('#monthlySwitch').addEventListener('change', function () {
+      if (!state.check) return;
+      state.check.monthly = this.checked;
+      state.check.monthlyTouched = true;
+      updateMonthly();
+    });
+    $('#monthlyPrice').addEventListener('input', function () {
+      var n = Number(String(this.value).replace(/[^0-9]/g, ''));
+      this.value = n ? n.toLocaleString('ko-KR') : '';
+      try { this.setSelectionRange(this.value.length, this.value.length); } catch (e) {}
+      if (state.check) state.check.price = this.value;
+      updateMonthly();
+    });
+    $('#checkDate').addEventListener('change', function () {
+      if (!state.check) return;
+      state.check.date = this.value || todayISO();
+      resetMonthlyDefault();
+      updateMonthly();
+    });
 
     $('#checkSheet').addEventListener('click', function (e) {
       var st = e.target.closest('[data-state]');

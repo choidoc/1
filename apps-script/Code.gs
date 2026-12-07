@@ -21,6 +21,7 @@
  *   최근거래내역 : 일자, 거래처코드, 거래처명, 구분, 품목, 규격, 수량, 단가, 금액,
  *                  메모(검침 전~후), 비고
  *                  (수금 저장은 구분·품목 = '수금', 금액, 메모에 수금방법을 적는다)
+ *                  (월말 정산은 구분='매출', 품목=저압/준저압, 규격='m³', 메모='전월지침~이번지침')
  *   안전점검표    : 점검일시, 거래처코드, 거래처명, 주소, 전화번호, 성명, 점검연월일,
  *                  시설현황JSON, 점검결과JSON, 개선통지사항, 교체권장사항,
  *                  공급자서명유무, 소비자서명유무, 비고,
@@ -28,7 +29,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.3.0';
+var VERSION = '1.3.1';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -220,6 +221,15 @@ function transactionsFor(code, limit) {
 /*  체크 저장                                                         */
 /* ------------------------------------------------------------------ */
 
+/*
+ * 체크 한 건 저장
+ * body = { code, name, date, meter, vessel, level, memo,
+ *          monthlySettlement?, unitPrice?, closeDate? }
+ * - monthlySettlement: true 이면 그 달 말일 자 매출을 최근거래내역에 함께 만든다(월말 정산).
+ *   수량 = 이번 계량기 - 거래처현황 '최근검침(V020)'(직전 말일 지침), 단가 = 보낸 단가 또는 체적단가.
+ *   같은 거래처·같은 말일의 체적 매출이 이미 있으면 중복으로 만들지 않고 알린다.
+ * - 정산을 못 해도 체크 기록 자체는 저장하고, 응답의 settlement에 이유를 담아 돌려준다.
+ */
 function createCheck(body) {
   var code = String(body.code || '').trim();
   var name = String(body.name || '').trim();
@@ -255,6 +265,14 @@ function createCheck(body) {
     if (!isNaN(diff) && Math.abs(diff) < 100000) usage = diff;
   }
 
+  // 월말 정산은 먼저 검사해 두고(체크 기록은 그대로 저장), 실제 매출은 체크를 저장한 뒤에 만든다
+  var plan = null;
+  if (isTrue(body.monthlySettlement)) {
+    plan = planMonthlySettlement(body, code, name, dateStr, meter, customerRow, acctMap);
+    plan.code = code;
+    plan.name = name;
+  }
+
   var check = sh(CONFIG.checks);
   var cmap = headerMap(check);
   var width = check.getLastColumn();
@@ -279,10 +297,21 @@ function createCheck(body) {
 
   var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], acctMap);
 
+  var settlement = null;
+  if (plan) {
+    if (plan.ok) {
+      updated = applyMonthlySettlement(plan, acct, acctMap, rowIndex, customerRow) || updated;
+      settlement = plan;
+    } else {
+      settlement = plan;   // { ok:false, reason:'…' } — 체크만 저장하고 이유를 알린다
+    }
+  }
+
   return {
     ok: true,
     version: VERSION,
     time: nowIso(),
+    settlement: settlement,
     record: {
       row: check.getLastRow(),
       date: dateStr,
@@ -297,6 +326,129 @@ function createCheck(body) {
     },
     customer: updated
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  📅 월말 정산 (25일~말일 체크 → 그 달 말일 매출)                    */
+/* ------------------------------------------------------------------ */
+
+function isTrue(v) {
+  if (v === true) return true;
+  var s = String(v === null || v === undefined ? '' : v).trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'y' || s === 'yes' || s === 'on';
+}
+
+/** 날짜(YYYY-MM-DD)가 속한 달의 말일을 YYYY-MM-DD로 돌려줍니다. */
+function monthEndOf(dateStr) {
+  var m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  var y = Number(m[1]), mo = Number(m[2]);
+  if (!(mo >= 1 && mo <= 12)) return '';
+  var end = new Date(y, mo, 0);   // 다음 달 0일 = 이번 달 말일
+  return y + '-' + pad(mo) + '-' + pad(end.getDate());
+}
+
+/**
+ * 월말 정산 계획을 세우고, 못 하면 이유를 돌려줍니다(체크 기록은 그대로 저장).
+ * 수량·금액은 아직 쓰지 않고, 중복·직전 지침·단가를 먼저 확인만 합니다.
+ */
+function planMonthlySettlement(body, code, name, dateStr, meter, customerRow, acctMap) {
+  var closeDate = String(body.closeDate || '').trim();
+  var settleDate = /^\d{4}-\d{2}-\d{2}$/.test(closeDate) ? closeDate : monthEndOf(dateStr);
+  if (!settleDate) return { ok: false, reason: '체크 날짜를 알 수 없어 말일을 계산하지 못했습니다' };
+
+  if (meter === '' || meter === null || meter === undefined) {
+    return { ok: false, date: settleDate, reason: '월말 정산은 계량기 숫자가 있어야 합니다' };
+  }
+  var prev = num(customerRow[acctMap['최근검침(V020)']]);
+  if (prev === '') {
+    return { ok: false, date: settleDate, reason: '직전 말일 검침(최근검침)이 없어 사용량을 계산할 수 없습니다' };
+  }
+
+  var price = num(body.unitPrice);
+  if (price === '' || !(Number(price) > 0)) price = num(customerRow[acctMap['체적단가']]);
+  if (price === '' || !(Number(price) > 0)) {
+    return { ok: false, date: settleDate, prev: prev, reason: '체적단가가 없습니다 — 단가를 넣어 주세요' };
+  }
+
+  var qty = Math.round((Number(meter) - Number(prev)) * 1000) / 1000;
+  if (!(qty > 0)) {
+    return { ok: false, date: settleDate, prev: prev, price: Number(price),
+             reason: '이번 계량기(' + meter + ')가 직전 말일 지침(' + prev + ')보다 작거나 같습니다' };
+  }
+
+  // 같은 거래처·같은 말일의 체적 매출이 이미 있으면 중복으로 만들지 않는다
+  var tx = sh(CONFIG.transactions);
+  var tmap = headerMap(tx);
+  var lastTx = tx.getLastRow();
+  if (lastTx >= 2) {
+    var txRows = tx.getRange(2, 1, lastTx - 1, tx.getLastColumn()).getValues();
+    for (var i = 0; i < txRows.length; i++) {
+      var r = txRows[i];
+      if (String(r[tmap['거래처코드']] === null ? '' : r[tmap['거래처코드']]).trim() !== code) continue;
+      if (isoAny(r[tmap['일자']]) !== settleDate) continue;
+      if (tmap['규격'] !== undefined && String(r[tmap['규격']] || '').replace(/\s/g, '') !== 'm³') continue;
+      return { ok: false, date: settleDate, prev: prev, price: Number(price), qty: qty,
+               reason: settleDate + ' 자 체적 매출이 이미 있어 새로 만들지 않았습니다' };
+    }
+  }
+
+  var basis = String(customerRow[acctMap['단가기준']] || '');
+  var item = basis.indexOf('준저압') >= 0 ? '준저압' : '저압';
+  var amount = Math.round(qty * Number(price));
+
+  return {
+    ok: true,
+    date: settleDate,
+    prev: Number(prev),
+    meter: Number(meter),
+    qty: qty,
+    price: Number(price),
+    amount: amount,
+    item: item,
+    memo: prev + '~' + meter,
+    txRow: 0
+  };
+}
+
+/** 월말 정산 계획대로 최근거래내역에 매출 1행을 넣고 거래처현황 검침·누적매출·미수금을 맞춥니다. */
+function applyMonthlySettlement(plan, acct, amap, rowIndex, customerRow) {
+  var tx = sh(CONFIG.transactions);
+  var tmap = headerMap(tx);
+  var width = Math.max(tx.getLastColumn(), 1);
+  var rec = new Array(width).fill('');
+  rec[tmap['일자']] = plan.date;
+  rec[tmap['거래처코드']] = plan.code;
+  rec[tmap['거래처명']] = plan.name;
+  rec[tmap['구분']] = '매출';
+  if (tmap['품목'] !== undefined) rec[tmap['품목']] = plan.item;
+  if (tmap['규격'] !== undefined) rec[tmap['규격']] = 'm³';
+  if (tmap['수량'] !== undefined) rec[tmap['수량']] = plan.qty;
+  if (tmap['단가'] !== undefined) rec[tmap['단가']] = plan.price;
+  if (tmap['금액'] !== undefined) rec[tmap['금액']] = plan.amount;
+  if (tmap['메모(검침 전~후)'] !== undefined) rec[tmap['메모(검침 전~후)']] = plan.memo;
+  tx.appendRow(rec);
+  plan.txRow = tx.getLastRow();
+
+  // 거래처현황 — 최근검침을 이번 말일 지침으로, 누적매출·미수금에 금액을 더한다
+  acct.getRange(rowIndex, amap['최근검침일(V020)'] + 1).setValue(plan.date);
+  acct.getRange(rowIndex, amap['최근검침(V020)'] + 1).setValue(plan.meter);
+
+  var salesCell = acct.getRange(rowIndex, amap['누적매출'] + 1);
+  if (!salesCell.getFormula()) {
+    var sales = num(customerRow[amap['누적매출']]);
+    salesCell.setValue(Number(sales === '' ? 0 : sales) + plan.amount);
+  }
+  if (amap['미수금'] !== undefined) {
+    var unpaidCell = acct.getRange(rowIndex, amap['미수금'] + 1);
+    if (!unpaidCell.getFormula()) {
+      var unpaid = num(customerRow[amap['미수금']]);
+      unpaidCell.setValue(Number(unpaid === '' ? 0 : unpaid) + plan.amount);
+    }
+  }
+
+  SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
+  return customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], amap);
 }
 
 /* ------------------------------------------------------------------ */

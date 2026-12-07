@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.12">
+<link rel="stylesheet" href="styles.css?v=1.4.13">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -214,7 +214,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.12</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.13</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -269,6 +269,30 @@
         <span>사용량</span>
         <span class="usage-badge" id="usageBadge">—</span>
         <span class="muted" id="usageHint">계량기를 입력하면 자동으로 계산됩니다</span>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">체크 날짜 <span class="right" id="checkDateHint"></span></div>
+      <input class="input" id="checkDate" type="date">
+    </div>
+
+    <div class="block" id="monthlyBlock" hidden>
+      <div class="block-title">월말 정산 <span class="right">25일~말일</span></div>
+      <label class="switch-row" for="monthlySwitch">
+        <span class="switch-text">말일 매출 자동 반영</span>
+        <span class="switch"><input type="checkbox" id="monthlySwitch"><span class="knob"></span></span>
+      </label>
+      <div class="mp-card" id="monthlyPreview" hidden>
+        <div class="mp-line"><span>지침</span><b id="mpRange">—</b></div>
+        <div class="mp-line"><span>사용량</span><b id="mpUsage">—</b></div>
+        <div class="mp-line"><span>단가</span><b id="mpPrice">—</b></div>
+        <div class="mp-line total"><span>예상 금액</span><b id="mpAmount">—</b></div>
+        <div class="mp-line"><span>반영 날짜</span><b id="mpDate">—</b></div>
+      </div>
+      <div class="mp-note" id="mpNote">월말 정산을 켜면 이번 계량기를 그 달 말일 매출로 반영합니다</div>
+      <div class="mp-price" id="mpPriceWrap" hidden>
+        <input class="input" id="monthlyPrice" type="text" inputmode="numeric" placeholder="체적단가 (원/m³)" autocomplete="off">
       </div>
     </div>
 
@@ -545,7 +569,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="invoice.js?v=1.4.12"></script>
-<script src="app.js?v=1.4.12"></script>
+<script src="invoice.js?v=1.4.13"></script>
+<script src="app.js?v=1.4.13"></script>
 </body>
 </html>
