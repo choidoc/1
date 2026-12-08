@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.16';
+  var VERSION = '1.4.17';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -28,6 +28,23 @@
     var r = MONTHLY_RANK[String(c && c.code != null ? c.code : '')];
     return r == null ? MONTHLY_ORDER.length + 1 : r;
   }
+
+  /* 공급처 — 시트 '거래처현황' R열(동원·횡성·성우), 2026-12-09 기준 31곳.
+     Apps Script(Code.gs v1.3.2)가 supplier를 내려주면 그 값을 먼저 쓰고,
+     시트가 아직 안 내려줄 때만 아래 표를 씁니다. 시트에서 공급처를 바꾸면
+     이 표도 함께 고쳐 주세요. (Code.gs 배포 후에는 이 표를 지워도 됩니다) */
+  var SUPPLIERS = ['동원', '횡성', '성우'];
+  var SUP_CLASS = { '동원': 'dw', '횡성': 'hj', '성우': 'sw' };
+  var SUPPLIER_BY_CODE = {
+    '1': '동원', '2': '동원', '3': '동원', '4': '동원', '5': '동원', '6': '동원',
+    '9': '동원', '11': '동원', '12': '동원', '14': '동원', '29': '동원', '109': '동원',
+    '145': '동원',
+    '36': '횡성', '42': '횡성', '48': '횡성', '75': '횡성', '78': '횡성', '199': '횡성',
+    '210': '횡성',
+    '49': '성우', '56': '성우', '127': '성우', '128': '성우', '135': '성우', '144': '성우',
+    '164': '성우', '166': '성우', '167': '성우', '168': '성우', '217': '성우'
+  };
+  var SUP_FROM_SHEET = false;   // 시트가 공급처를 내려주기 시작하면 true (표 대신 시트가 기준)
 
   var state = {
     customers: [],
@@ -197,6 +214,21 @@
 
   function isStopped(c) { return String(c.note || '').indexOf('거래중지') >= 0; }
 
+  /* 거래처의 공급처 — 시트 값이 있으면 시트 것, 없으면 위 표 */
+  function supplierOf(c) {
+    if (!c) return '';
+    if (c.supplier) return String(c.supplier);
+    if (SUP_FROM_SHEET) return '';
+    return SUPPLIER_BY_CODE[String(c.code != null ? c.code : '')] || '';
+  }
+
+  function supBadge(c) {
+    var s = supplierOf(c);
+    if (!s) return '';
+    var cls = SUP_CLASS[s];
+    return '<span class="badge sup' + (cls ? ' ' + cls : '') + '">' + esc(s) + '</span>';
+  }
+
   /* 거래중지 거래처는 목록·검색·음성 매칭·통계 어디에도 띄우지 않습니다 (시트에 기록만 남김) */
   function visibleCustomers(list) {
     return (list || []).filter(function (c) { return !isStopped(c); });
@@ -325,6 +357,7 @@
   function passesFilter(c) {
     if (state.filter === 'monthly') return c.kind === '매달';
     if (state.filter === 'unpaid') return Number(c.unpaid) > 0;
+    if (SUPPLIERS.indexOf(state.filter) >= 0) return supplierOf(c) === state.filter;
     if (state.filter === 'due') {
       if (isStopped(c)) return false;
       var d = dueInfo(c);
@@ -436,6 +469,7 @@
       '<div class="card-head">' +
         '<div class="card-name">' + highlight(c.name) + '</div>' +
         '<div class="badges">' +
+          supBadge(c) +
           '<span class="badge ' + kindCls + '">' + (c.kind === '매달' ? '매달' : '일반') + '</span>' +
           (stopped ? '<span class="badge stopped">중지</span>' : '') +
         '</div>' +
@@ -470,7 +504,7 @@
       if (all.length > state.shown) $('#loadMore').textContent = '더 보기 (' + (all.length - state.shown) + '곳)';
     }
 
-    var label = state.q ? '검색 결과' : (state.filter === 'all' ? '거래처' : '');
+    var label = state.q ? '검색 결과' : (state.filter === 'all' ? '거래처' : (SUPPLIERS.indexOf(state.filter) >= 0 ? state.filter + ' ' : ''));
     $('#listCount').innerHTML = label + ' <b>' + all.length + '</b>곳' + ' · ' + sortLabel(state.sort, 'short');
     $('#sortBtn').textContent = sortLabel(state.sort, 'label');
   }
@@ -480,6 +514,11 @@
       return '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg></div>' +
         '<h3>찾는 거래처가 없습니다</h3><p>“' + esc(state.q) + '”에 맞는 곳이 없어요.<br>이름·주소·전화번호·보일러/탱크 메모로 다시 찾아보세요.</p>' +
         '<a class="link" href="#" data-act="clear-search">검색어 지우기</a></div>';
+    }
+    if (SUPPLIERS.indexOf(state.filter) >= 0) {
+      return '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg></div>' +
+        '<h3>' + esc(state.filter) + ' 거래처가 없습니다</h3><p>시트 ‘거래처현황’ R열의 공급처를<br>확인해 주세요.</p>' +
+        '<a class="link" href="#" data-act="filter-all">전체 보기</a></div>';
     }
     return '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg></div>' +
       '<h3>거래처가 없습니다</h3><p>설정에서 구글 시트를 연결하거나<br>JSON·엑셀 장부를 가져오면 바로 채워집니다.</p>' +
@@ -499,7 +538,10 @@
     $('#nMonthly').textContent = nMonthly;
     $('#nDue').textContent = nDue;
     $('#nUnpaid').textContent = nUnpaid;
-    $$('#chips .chip').forEach(function (b) {
+    $('#nDw').textContent = shown.filter(function (c) { return supplierOf(c) === '동원'; }).length;
+    $('#nHj').textContent = shown.filter(function (c) { return supplierOf(c) === '횡성'; }).length;
+    $('#nSw').textContent = shown.filter(function (c) { return supplierOf(c) === '성우'; }).length;
+    $$('#chips .chip, #chipsSup .chip').forEach(function (b) {
       b.setAttribute('aria-pressed', String(b.getAttribute('data-filter') === state.filter));
     });
     $('#brandSub').textContent = '거래처 ' + nAll + '곳 · 매달 ' + nMonthly + '곳';
@@ -1215,6 +1257,7 @@
     var html = '';
     html += '<div class="detail-hero">';
     html += '<div class="detail-badges">' +
+      supBadge(c) +
       '<span class="badge ' + (c.kind === '매달' ? 'monthly' : 'general') + '">' + (c.kind === '매달' ? '매달 거래처' : '일반 거래처') + '</span>' +
       '<span class="due ' + due.cls + '">' + due.text + '</span>' +
       (stopped ? '<span class="badge stopped">거래중지</span>' : '') +
@@ -1708,7 +1751,10 @@
     return apiGet('action=bootstrap&limit=3000').then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || '시트 응답 오류');
       var localOnly = keepLocalOnly();
-      state.customers = visibleCustomers(d.customers || []);
+      var incoming = d.customers || [];
+      /* Code.gs가 공급처를 내려주면 표를 버리고 시트 값을 씀 */
+      SUP_FROM_SHEET = incoming.some(function (c) { return c && c.supplier != null; });
+      state.customers = visibleCustomers(incoming);
       state.checks = sortChecksDesc((d.checks || []).map(normalizeCheck).concat(localOnly));
       state.meta.lastSync = new Date().toISOString();
       save();
@@ -1994,14 +2040,16 @@
       renderList(); search.focus();
     });
 
-    // 필터
-    $('#chips').addEventListener('click', function (e) {
-      var b = e.target.closest('.chip');
-      if (!b) return;
-      state.filter = b.getAttribute('data-filter');
-      state.shown = PAGE;
-      renderChips(); renderList();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    // 필터 (거래처 구분 · 공급처)
+    ['#chips', '#chipsSup'].forEach(function (sel) {
+      $(sel).addEventListener('click', function (e) {
+        var b = e.target.closest('.chip');
+        if (!b) return;
+        state.filter = b.getAttribute('data-filter');
+        state.shown = PAGE;
+        renderChips(); renderList();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     });
 
     // 정렬
@@ -2020,6 +2068,13 @@
         var a = act.getAttribute('data-act');
         if (a === 'clear-search') { e.preventDefault(); $('#searchClear').click(); return; }
         if (a === 'go-settings') { e.preventDefault(); switchTab('settings'); return; }
+        if (a === 'filter-all') {
+          e.preventDefault();
+          state.filter = 'all'; state.shown = PAGE;
+          renderChips(); renderList();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
       }
       var btn = e.target.closest('.qbtn');
       if (btn) {

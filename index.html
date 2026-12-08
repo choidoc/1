@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.16">
+<link rel="stylesheet" href="styles.css?v=1.4.17">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -49,6 +49,13 @@
       <button class="chip" data-filter="monthly" aria-pressed="false">매달 <span class="n" id="nMonthly">0</span></button>
       <button class="chip alert" data-filter="due" aria-pressed="false">들를 때 된 곳 <span class="n" id="nDue">0</span></button>
       <button class="chip" data-filter="unpaid" aria-pressed="false">미수금 <span class="n" id="nUnpaid">0</span></button>
+    </div>
+
+    <div class="chips sup-chips" id="chipsSup" role="group" aria-label="공급처 필터">
+      <span class="chips-label">공급처</span>
+      <button class="chip sup dw" data-filter="동원" aria-pressed="false">동원 <span class="n" id="nDw">0</span></button>
+      <button class="chip sup hj" data-filter="횡성" aria-pressed="false">횡성 <span class="n" id="nHj">0</span></button>
+      <button class="chip sup sw" data-filter="성우" aria-pressed="false">성우 <span class="n" id="nSw">0</span></button>
     </div>
   </header>
 
@@ -569,7 +576,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="invoice.js?v=1.4.16"></script>
-<script src="app.js?v=1.4.16"></script>
+<script src="invoice.js?v=1.4.17"></script>
+<script src="app.js?v=1.4.17"></script>
 </body>
 </html>

@@ -29,7 +29,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.3.1';
+var VERSION = '1.3.2';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -1225,6 +1225,7 @@ function customerFromRow(r, map) {
     contactNote: String(r[map['연락처표시']] || ''),
     rawName: String(r[map['연락처 원본명']] || ''),
     kind: String(r[map['구분']] || ''),
+    supplier: map['공급처'] !== undefined ? String(r[map['공급처']] || '').trim() : '',
     level: map['최근잔량'] !== undefined ? num(r[map['최근잔량']]) : '',
     unitPrice: map['체적단가'] !== undefined ? num(r[map['체적단가']]) : '',
     priceBasis: map['단가기준'] !== undefined ? String(r[map['단가기준']] || '') : ''

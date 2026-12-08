@@ -293,6 +293,18 @@ button {
 .chip.alert .n { background: rgba(248, 113, 113, .18); color: #fecaca; }
 .chip.alert[aria-pressed="true"] .n { background: var(--danger-soft); color: var(--danger); }
 
+/* 공급처 필터 줄 — 동원 노랑 · 횡성 초록 · 성우 파랑 */
+.chips.sup-chips { padding-top: 0; align-items: center; gap: 6px; }
+.chips.sup-chips .chips-label { flex: none; font-size: 12px; font-weight: 800; color: #9fb0c9; letter-spacing: -.01em; padding-right: 2px; }
+.chip.sup .n { background: rgba(255, 255, 255, .12); }
+.chip.sup.dw .n { background: #ffe066; color: #3d3200; }
+.chip.sup.hj .n { background: #92d050; color: #12300a; }
+.chip.sup.sw .n { background: #5b9bd5; color: #fff; }
+.chip.sup.dw[aria-pressed="true"] { background: #ffe066; border-color: #ffe066; color: #3d3200; }
+.chip.sup.hj[aria-pressed="true"] { background: #92d050; border-color: #92d050; color: #12300a; }
+.chip.sup.sw[aria-pressed="true"] { background: #5b9bd5; border-color: #5b9bd5; color: #fff; }
+.chip.sup[aria-pressed="true"] .n { background: rgba(0, 0, 0, .14); color: inherit; }
+
 /* ---------------- list ---------------- */
 
 .list-head {
@@ -379,6 +391,9 @@ button {
 .badge.monthly { background: var(--violet-soft); color: var(--violet); }
 .badge.general { background: var(--gray-soft); color: var(--text-2); }
 .badge.stopped { background: var(--danger-soft); color: var(--danger); }
+.badge.sup.dw { background: #ffe066; color: #3d3200; }
+.badge.sup.hj { background: #92d050; color: #12300a; }
+.badge.sup.sw { background: #5b9bd5; color: #fff; }
 
 .due {
   display: inline-flex;
