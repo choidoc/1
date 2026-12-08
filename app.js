@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.15';
+  var VERSION = '1.4.16';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -224,6 +224,17 @@
     m = m.replace(/[○●|]+\s*\d*\s*%?\s*~?\s*(\[[^\]]*\])?\s*$/, '').trim();
     m = m.replace(/\[[^\]]*\]\s*$/, '').trim();
     return m;
+  }
+
+  /* 메모에 적힌 '선입금 58,000원'은 체크 카드에서 따로 눈에 띄게 보여 줍니다 */
+  function payAmount(memo) {
+    var m = String(memo || '').match(/선입금\s*([\d,]+)\s*원/);
+    return m ? m[1] : '';
+  }
+
+  /* 기록·방문 탭 메모 안의 '선입금 58,000원'만 색을 입혀 보여 줍니다 */
+  function hlPay(text) {
+    return esc(text).replace(/선입금\s*[\d,]+\s*원/g, function (s) { return '<b class="pay">' + s + '</b>'; });
   }
 
   /* 화면에 그린 체크 기록을 다시 찾을 수 있게 붙이는 임시 키 */
@@ -1240,11 +1251,14 @@
         var sub = [];
         if (x.level !== '' && x.level != null) sub.push('잔량 ' + x.level + '%');
         if (x.usage !== '' && x.usage != null) sub.push('사용 ' + (x.usage > 0 ? '+' : '') + fmtNum(x.usage));
+        var pay = payAmount(x.memo);
         var memo = memoText(x.memo, c.name);
+        if (pay && memo.indexOf('선입금') === 0) memo = memo.replace(/^선입금\s*[\d,]+\s*원\s*[·,]?\s*/, '');
         if (memo) sub.push(memo);
         html += '<li><span class="d">' + esc(fmtDateShort(x.date)) + '</span><span class="b">' +
           '<div class="main">' + (x.vessel ? esc(x.vessel) : '용기 기록 없음') +
-          (x.meter !== '' && x.meter != null ? ' · <span style="font-variant-numeric:tabular-nums">' + fmtNum(x.meter) + '</span>' : '') + '</div>' +
+          (x.meter !== '' && x.meter != null ? ' · <span style="font-variant-numeric:tabular-nums">' + fmtNum(x.meter) + '</span>' : '') +
+          (pay ? '<span class="paytag">선입금 ' + esc(pay) + '원</span>' : '') + '</div>' +
           (sub.length ? '<div class="sub">' + esc(sub.join(' · ')) + '</div>' : '') + '</span>' +
           checkActs(x) + '</li>';
       });
@@ -1431,7 +1445,7 @@
           '<div class="log-body">' +
             '<div class="log-name">' + esc(c.name || '') + '</div>' +
             '<div class="log-line">' + esc(line.join(' · ') || '기록') + '</div>' +
-            (memo ? '<div class="log-memo">' + esc(memo) + '</div>' : '') +
+            (memo ? '<div class="log-memo">' + hlPay(memo) + '</div>' : '') +
           '</div>' +
           (isPending ? '<span class="state-tag">대기</span>' : '<span class="state-tag done">저장됨</span>') +
           checkActs(c) +
@@ -1535,7 +1549,7 @@
             (kind ? '<span class="badge ' + (kind === '매달' ? 'monthly' : 'general') + '">' + esc(kind) + '</span>' : '') +
           '</div>' +
           (bodyLine ? '<div class="log-line">' + esc(bodyLine) + '</div>' : '') +
-          (memo ? '<div class="log-memo">' + esc(memo) + '</div>' : '') +
+          (memo ? '<div class="log-memo">' + hlPay(memo) + '</div>' : '') +
           (c.source ? '<div class="vsrc">' + srcSvg + esc(c.source) + '</div>' : '') +
         '</div>' +
         (phone ? '<button class="vtel" data-tel="' + esc(c.code) + '" aria-label="' + esc(c.name) + ' 전화">' + telSvg + '</button>' : '') +

@@ -1200,6 +1200,13 @@ button {
 .hist .b { min-width: 0; flex: 1; }
 .hist .b .main { font-weight: 800; letter-spacing: -.01em; }
 .hist .b .sub { color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
+.hist .paytag {
+  display: inline-block; margin-left: 7px; padding: 1px 7px 2px;
+  border-radius: 999px; background: var(--warn-soft); color: var(--warn);
+  font-size: 11.5px; font-weight: 800; letter-spacing: -.01em;
+  vertical-align: 1px; white-space: nowrap;
+}
+.log-memo .pay { color: var(--warn); font-weight: 800; }
 .hist .amt { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .tx-row li { align-items: center; }
