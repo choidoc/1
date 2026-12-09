@@ -63,6 +63,9 @@
     stopCode: null,
     collectCode: null,
     collect: null,
+    collectEdit: null,     // 수정 중인 수금 기록 (없으면 새 수금)
+    colMap: {},            // 화면에 그린 수금 기록 참조 (키 → 고칠 값)
+    colSeq: 0,
     visitDate: '',         // 방문 기록 탭에서 보고 있는 날짜 (YYYY-MM-DD)
     editRef: null,         // 수정 중인 체크 기록
     delRef: null,          // 삭제 확인 중인 체크 기록
@@ -1016,6 +1019,8 @@
 
   /* ------------------------------ 💰 수금 기록 ------------------------------ */
 
+  var METHODS = ['현금', '계좌이체', '카드', '기타'];
+
   function amountNumber(v) {
     return Number(String(v == null ? '' : v).replace(/[^0-9]/g, '')) || 0;
   }
@@ -1030,16 +1035,83 @@
     return amountNumber($('#collectAmount').value);
   }
 
-  function openCollect(code) {
+  /* 메모 칸("현금 · 12월분")에서 수금방법과 비고를 나눕니다. */
+  function splitCollectMemo(cell) {
+    var s = String(cell == null ? '' : cell).trim();
+    if (!s) return { method: '', memo: '' };
+    var i = s.indexOf('·');
+    var first = (i >= 0 ? s.slice(0, i) : s).trim();
+    if (METHODS.indexOf(first) >= 0) {
+      return { method: first, memo: i >= 0 ? s.slice(i + 1).trim() : '' };
+    }
+    return { method: '', memo: s };
+  }
+
+  function collectionById(id) {
+    for (var i = 0; i < state.collections.length; i++) {
+      if (String(state.collections[i].id) === String(id)) return state.collections[i];
+    }
+    return null;
+  }
+
+  /* 최근 거래 내역(시트·폰)의 수금 한 줄 → 고칠 값 */
+  function collectRefFromTx(t, code) {
+    var sp = splitCollectMemo(t.memo);
+    return {
+      kind: 'tx', code: String(t.code || code || ''), row: Number(t.row) || 0,
+      date: isoFromAny(t.date), amount: Number(t.amount) || 0,
+      method: sp.method, memo: sp.memo, orig: String(t.memo || '')
+    };
+  }
+
+  /* 폰에 남긴 수금 기록 → 고칠 값 */
+  function collectRefFromRecord(x) {
+    return {
+      kind: 'col', id: x.id, code: String(x.code), row: Number(x.sheetRow) || 0,
+      date: isoFromAny(x.date), amount: Number(x.amount) || 0,
+      method: x.method || '', memo: x.memo || '',
+      orig: [x.method, x.memo].filter(String).join(' · ')
+    };
+  }
+
+  /* 화면에 그린 수금 기록을 다시 찾을 수 있게 붙이는 임시 키 */
+  function colRef(ref) {
+    state.colSeq += 1;
+    var k = 'm' + state.colSeq;
+    state.colMap[k] = ref;
+    return k;
+  }
+
+  function colByKey(k) { return k ? state.colMap[k] || null : null; }
+
+  function colActs(ref) {
+    return '<span class="ck-acts">' +
+      '<button class="ck-act" type="button" data-col-edit="' + esc(colRef(ref)) + '" aria-label="이 수금 기록 수정">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m14 6 4 4"/></svg>수정</button>' +
+      '</span>';
+  }
+
+  function openCollect(code, edit) {
     var c = findCustomer(code);
     if (!c) return;
     state.collectCode = String(code);
-    state.collect = { date: todayISO(), method: '현금', memo: '' };
-    $('#collectTitle').textContent = '수금 기록';
-    $('#collectSub').textContent = c.name + (c.contactNote ? ' · ' + c.contactNote : '');
-    $('#collectDate').value = state.collect.date;
-    $('#collectAmount').value = '';
-    $('#collectMemo').value = state.collect.memo || '';
+    if (edit) {
+      state.collectEdit = edit;
+      state.collect = { date: edit.date || todayISO(), method: edit.method || '', memo: edit.memo || '' };
+      $('#collectTitle').textContent = '수금 기록 수정';
+      $('#collectSub').textContent = c.name + (c.contactNote ? ' · ' + c.contactNote : '') + ' · ' + fmtDateKo(edit.date) + ' 기록';
+      $('#collectDate').value = state.collect.date;
+      $('#collectAmount').value = Number(edit.amount || 0) ? Number(edit.amount).toLocaleString('ko-KR') : '';
+      $('#collectMemo').value = state.collect.memo || '';
+    } else {
+      state.collectEdit = null;
+      state.collect = { date: todayISO(), method: '현금', memo: '' };
+      $('#collectTitle').textContent = '수금 기록';
+      $('#collectSub').textContent = c.name + (c.contactNote ? ' · ' + c.contactNote : '');
+      $('#collectDate').value = state.collect.date;
+      $('#collectAmount').value = '';
+      $('#collectMemo').value = '';
+    }
     syncCollectUI();
     openSheet('#collectSheet');
   }
@@ -1048,14 +1120,23 @@
     var c = findCustomer(state.collectCode);
     var unpaid = c ? Number(c.unpaid || 0) : 0;
     var amt = collectAmountValue();
+    var edit = state.collectEdit;
+    /* 수정 중이면 지금 미수금에 원래 금액이 이미 들어 있으니 그것을 빼고 새 금액을 넣는다 */
+    var base = unpaid + (edit ? Number(edit.amount || 0) : 0);
     $('#collectUnpaid').textContent = unpaid > 0 ? '미수금 ' + fmtNum(unpaid) + '원' : '미수금 없음';
-    var after = unpaid - amt;
+    var after = base - amt;
     var badge = $('#collectAfter');
     badge.textContent = amt ? (after > 0 ? fmtNum(after) + '원' : after === 0 ? '0원' : '초과 ' + fmtNum(-after) + '원') : '—';
     badge.className = 'usage-badge' + (amt ? (after < 0 ? ' down' : ' up') : '');
-    $('#collectHint').textContent = unpaid > 0
-      ? (amt ? '미수금 ' + fmtNum(unpaid) + '원에서 ' + fmtNum(amt) + '원을 받습니다' : '‘미수금 전액’을 누르면 ' + fmtNum(unpaid) + '원이 채워집니다')
-      : (amt ? '미수금이 없는 곳입니다 · 선수금으로 남습니다' : '이 거래처는 미수금이 없습니다');
+    if (edit) {
+      $('#collectHint').textContent = amt
+        ? '이 기록을 고치면 미수금이 ' + fmtNum(after) + '원이 됩니다 (지금 ' + fmtNum(unpaid) + '원)'
+        : '고칠 금액을 넣어 주세요';
+    } else {
+      $('#collectHint').textContent = unpaid > 0
+        ? (amt ? '미수금 ' + fmtNum(unpaid) + '원에서 ' + fmtNum(amt) + '원을 받습니다' : '‘미수금 전액’을 누르면 ' + fmtNum(unpaid) + '원이 채워집니다')
+        : (amt ? '미수금이 없는 곳입니다 · 선수금으로 남습니다' : '이 거래처는 미수금이 없습니다');
+    }
     $$('#collectMethods .pill').forEach(function (b) {
       b.setAttribute('aria-pressed', String(!!state.collect && b.getAttribute('data-method') === state.collect.method));
     });
@@ -1063,17 +1144,23 @@
       b.setAttribute('aria-pressed', String(amt > 0 && Number(b.getAttribute('data-amt')) === amt));
     });
     var full = $('#collectFull');
-    if (full) full.setAttribute('aria-pressed', String(unpaid > 0 && amt === unpaid));
+    if (full) full.setAttribute('aria-pressed', String(!edit && unpaid > 0 && amt === unpaid));
   }
 
   function saveCollect() {
-    var c = findCustomer(state.collectCode);
-    if (!c) return;
     var amount = collectAmountValue();
     if (!amount) { toast('수금액을 입력해 주세요', 'warn'); $('#collectAmount').focus(); return; }
     var date = $('#collectDate').value || todayISO();
     var method = (state.collect && state.collect.method) || '기타';
     var memo = $('#collectMemo').value.trim();
+
+    if (state.collectEdit) {
+      saveCollectEdit(state.collectEdit, { date: date, amount: amount, method: method, memo: memo });
+      return;
+    }
+
+    var c = findCustomer(state.collectCode);
+    if (!c) return;
 
     var rec = {
       id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
@@ -1114,6 +1201,112 @@
       toast(fmtNum(amount) + '원 수금 · ' + afterText, 'ok');
       flushOutbox();
     }
+  }
+
+  /* 고친 수금 한 건을 폰 안 상태에 반영 (시트가 돌려준 record·customer 가 있으면 그 값을 씁니다) */
+  function applyCollectEdit(ref, v, rec, customer) {
+    var date = rec && rec.date ? isoFromAny(rec.date) : v.date;
+    var amount = rec && rec.amount !== undefined && rec.amount !== null ? Number(rec.amount) : Number(v.amount);
+    var memoCell = rec && rec.memo !== undefined ? String(rec.memo) : [v.method, v.memo].filter(String).join(' · ');
+
+    // 1) 폰에 남긴 수금 기록
+    if (ref.id) {
+      var x = collectionById(ref.id);
+      if (x) {
+        x.date = date; x.amount = amount; x.method = v.method; x.memo = v.memo;
+        if (rec && Number(rec.row)) x.sheetRow = Number(rec.row);
+      }
+    }
+
+    // 2) 거래처 누적수금·미수금
+    var c = findCustomer(ref.code);
+    if (customer) {
+      if (c) Object.assign(c, customer);
+    } else if (c) {
+      var delta = amount - Number(ref.amount || 0);
+      var sales = Number(c.sales || 0);
+      c.collected = Number(c.collected || 0) + delta;
+      c.unpaid = sales > 0 ? (sales - c.collected) : (Number(c.unpaid || 0) - delta);
+    }
+
+    // 3) 이 폰의 최근 거래 내역 사본도 함께 고친다
+    var list = state.txCache[ref.code] || state.txCache[String(ref.code)];
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var t = list[i];
+        if (String(t.type) !== '수금') continue;
+        if (isoFromAny(t.date) !== isoFromAny(ref.date)) continue;
+        if (Number(t.amount) !== Number(ref.amount)) continue;
+        t.date = date; t.amount = amount; t.memo = memoCell;
+        if (rec && Number(rec.row)) t.row = Number(rec.row);
+        break;
+      }
+      try { sessionStorage.setItem('swgas.tx.' + ref.code, JSON.stringify(list)); } catch (e) {}
+    }
+  }
+
+  /* 수금 기록 수정 — 아직 시트로 안 간 건은 아웃박스에서, 간 건은 시트 updateCollection 으로 */
+  function saveCollectEdit(ref, v) {
+    if (!ref) return;
+    var doneText = '수금 기록을 고쳤습니다';
+    var finish = function (rec, customer) {
+      applyCollectEdit(ref, v, rec, customer);
+      save();
+      closeSheet('#collectSheet');
+      renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
+      if (state.detailCode && String(state.detailCode) === String(ref.code)) refreshDetail(ref.code);
+      toast(doneText, 'ok');
+    };
+
+    // 1) 아직 시트로 안 올린 수금 — 아웃박스에 담긴 값을 고친다
+    var item = null;
+    if (ref.id) {
+      item = state.outbox.filter(function (o) {
+        return o.status === 'pending' && o.payload && o.payload.action === 'saveCollection' &&
+          String(o.payload.code) === String(ref.code) &&
+          isoFromAny(o.payload.date) === isoFromAny(ref.date) &&
+          Number(o.payload.amount) === Number(ref.amount);
+      })[0] || null;
+    }
+    if (item) {
+      item.payload.date = v.date;
+      item.payload.amount = v.amount;
+      item.payload.method = v.method;
+      item.payload.memo = v.memo;
+      doneText = '수금 기록을 고쳤습니다 · 시트로 올릴 때 함께 반영됩니다';
+      finish(null, null);
+      return;
+    }
+
+    // 2) 시트 연결이 없으면 폰 안에서만 고친다
+    if (!state.meta.url) {
+      if (ref.kind === 'tx' && ref.row) { toast('구글 시트 연결이 있어야 기록을 고칠 수 있습니다', 'warn'); return; }
+      doneText = '수금 기록을 고쳤습니다 (폰에만 저장)';
+      finish(null, null);
+      return;
+    }
+
+    // 3) 시트 최근거래내역의 그 줄을 고친다
+    var payload = {
+      action: 'updateCollection',
+      code: String(ref.code),
+      row: Number(ref.row) || 0,
+      date: v.date,
+      amount: v.amount,
+      method: v.method,
+      memo: v.memo,
+      orig: { date: isoFromAny(ref.date), amount: Number(ref.amount) || 0, memo: ref.orig || '' }
+    };
+    toast('시트에 고치는 중…');
+    apiPost(payload).then(function (r) {
+      if (r && r.ok) {
+        finish(r.record || null, r.customer || null);
+      } else {
+        toast('고치지 못했습니다: ' + ((r && r.error) || '시트 응답 오류'), 'err');
+      }
+    }).catch(function (e) {
+      toast('고치지 못했습니다: ' + (e && e.message ? e.message : '연결을 확인해 주세요'), 'err');
+    });
   }
 
   /* ------------------------------ 🚫 거래중지 ------------------------------ */
@@ -1244,7 +1437,7 @@
       .map(function (x) {
         return {
           date: x.date, type: '수금', item: '수금', spec: '', amount: x.amount,
-          memo: [x.method, x.memo].filter(String).join(' · '), local: true
+          memo: [x.method, x.memo].filter(String).join(' · '), local: true, colId: x.id
         };
       });
     var txAll = (tx || []).concat(localTx).sort(function (a, b) {
@@ -1319,6 +1512,14 @@
       html += '<ul class="hist tx-row">';
       txAll.slice(0, 12).forEach(function (t) {
         var amt = Number(t.amount || 0);
+        var isCol = String(t.type) === '수금';
+        /* 수금 줄에는 고칠 수 있는 '수정' 버튼을 붙인다 (폰에 남긴 건은 그 기록을 고친다) */
+        var acts = '';
+        if (isCol) {
+          var rec = t.local && t.colId ? collectionById(t.colId) : null;
+          if (rec) acts = colActs(collectRefFromRecord(rec));
+          else if (t.row) acts = colActs(collectRefFromTx(t, c.code));
+        }
         var spec = String(t.spec || '').replace(/\s/g, '').toLowerCase();
         var vol = spec === 'm³' || spec === 'm3' || /저압/.test(String(t.item || ''));
         if (vol && String(t.type || '') !== '수금') {
@@ -1339,7 +1540,8 @@
         html += '<li><span class="d">' + esc(fmtDateShort(t.date)) + '</span>' +
           '<span class="b"><div class="main">' + esc(t.item || '-') + (t.spec ? ' ' + esc(t.spec) : '') + '</div>' +
           '<div class="sub">' + esc(t.type) + (t.memo ? ' · ' + esc(t.memo) : '') + '</div></span>' +
-          '<span class="amt ' + (t.type === '수금' ? 'in' : 'out') + '">' + (t.type === '수금' ? '−' : '') + fmtNum(amt) + '</span></li>';
+          '<span class="amt ' + (isCol ? 'in' : 'out') + '">' + (isCol ? '−' : '') + fmtNum(amt) + '</span>' +
+          acts + '</li>';
       });
       html += '</ul>';
     }
@@ -1453,6 +1655,7 @@
             '<div class="log-line">' + esc(fmtDateShort(x.date)) + ' · ' + esc(x.method || '기타') + (x.memo ? ' · ' + esc(x.memo) : '') + '</div>' +
           '</div>' +
           '<span class="amt-tag">' + fmtNum(x.amount) + '원</span>' +
+          colActs(collectRefFromRecord(x)) +
         '</div>';
       });
       html += '</div>';
@@ -1702,6 +1905,15 @@
             if (r.customer) {
               var i = state.customers.findIndex(function (x) { return String(x.code) === String(o.payload.code); });
               if (i >= 0) state.customers[i] = r.customer;
+            }
+            /* 올라간 수금은 시트 행 번호를 기억해 두면 나중에 수정할 때 그 줄을 바로 찾습니다 */
+            if (r.txRow && o.payload && (o.payload.action === 'saveCollection' || o.payload.action === 'savePayment')) {
+              var col = state.collections.filter(function (x) {
+                return !x.sheetRow && String(x.code) === String(o.payload.code) &&
+                  isoFromAny(x.date) === isoFromAny(o.payload.date) &&
+                  Number(x.amount) === Number(o.payload.amount);
+              })[0];
+              if (col) col.sheetRow = Number(r.txRow);
             }
             // 📅 월말 정산 결과 — 말일 매출이 생겼으면 상세 화면에도 바로 보이게
             var st = r.settlement;
@@ -2135,6 +2347,8 @@
     $('#collectFull').addEventListener('click', function () {
       var c = findCustomer(state.collectCode);
       var unpaid = c ? Math.max(0, Number(c.unpaid || 0)) : 0;
+      /* 수정 중이면 이 기록의 원래 금액이 미수금에 이미 들어 있어 한 번 더한다 */
+      if (state.collectEdit) unpaid += Math.max(0, Number(state.collectEdit.amount || 0));
       if (!unpaid) { toast('미수금이 없습니다', 'warn'); return; }
       setAmountInput(unpaid);
     });
@@ -2226,6 +2440,13 @@
       if (ed) { e.preventDefault(); openEditCheck(ckByKey(ed.getAttribute('data-ck-edit'))); return; }
       var dl = e.target.closest('[data-ck-del]');
       if (dl) { e.preventDefault(); openDeleteCheck(ckByKey(dl.getAttribute('data-ck-del'))); return; }
+      var ce = e.target.closest('[data-col-edit]');
+      if (ce) {
+        e.preventDefault();
+        var ref = colByKey(ce.getAttribute('data-col-edit'));
+        if (ref) openCollect(ref.code, ref);
+        return;
+      }
     });
 
     $('#editClose').addEventListener('click', function () { closeSheet('#editSheet'); });
@@ -2271,7 +2492,7 @@
 
     // 기록 탭에서 항목 누르면 상세
     $('#logList').addEventListener('click', function (e) {
-      if (e.target.closest('[data-ck-edit],[data-ck-del]')) return;
+      if (e.target.closest('[data-ck-edit],[data-ck-del],[data-col-edit]')) return;
       var item = e.target.closest('.log-item');
       if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
     });

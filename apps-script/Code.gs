@@ -29,7 +29,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.3.2';
+var VERSION = '1.3.3';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -87,6 +87,7 @@ function doPost(e) {
       else if (action === 'updateCheck') out = updateCheck(body);
       else if (action === 'deleteCheck') out = deleteCheck(body);
       else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
+      else if (action === 'updateCollection') out = updateCollection(body);
       else if (action === 'stopCustomer') out = stopCustomer(body);
       else if (action === 'clearUnpaid') out = clearUnpaid(body);
       else if (action === 'saveInspection') out = saveInspection(body);
@@ -200,6 +201,8 @@ function transactionsFor(code, limit) {
     if (String(values[i][map['거래처코드']]).trim() === String(code).trim()) {
       var r = values[i];
       out.push({
+        row: i + 2,   // 시트 최근거래내역의 실제 행 번호 — 수금 수정 때 그 줄을 정확히 찾는 데 씁니다
+        code: String(code),
         date: fmtDate(r[map['일자']]),
         type: String(r[map['구분']] || ''),
         item: String(r[map['품목']] || ''),
@@ -796,6 +799,148 @@ function saveCollection(body) {
     txRow: tx.getLastRow(),
     customer: updated
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  ✏️ 수금 기록 수정                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 수금 기록 한 건 수정
+ * body = { code, row, date, amount, method, memo, orig: { date, amount, memo } }
+ * - 최근거래내역에서 구분이 '수금'인 그 줄을 찾아 일자·금액·메모([수금방법 · 비고])를 고칩니다.
+ * - row(시트 행 번호)와 orig(앱이 보던 원래 값)를 대조해 같은 행일 때만 고칩니다.
+ *   행 번호가 어긋났으면 같은 내용의 수금 줄을 찾아 하나뿐일 때만 고칩니다.
+ * - 금액이 바뀌면 거래처현황 누적수금을 (새 금액 - 원래 금액)만큼 증감하고,
+ *   미수금은 수식이면 그대로 두고 숫자면 =누적매출-누적수금 으로 다시 계산합니다.
+ */
+function updateCollection(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var amount = num(body.amount);
+  if (amount === '' || !(Number(amount) > 0)) throw new Error('수금액이 없습니다.');
+  amount = Number(amount);
+
+  var found = findCollectionRow(code, body);
+  var sheet = found.sheet, map = found.map, row = found.row;
+  var old = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var oldDate = isoAny(old[map['일자']]);
+  var oldAmountRaw = num(old[map['금액']]);
+  var oldAmount = oldAmountRaw === '' ? 0 : Number(oldAmountRaw);
+  var oldMemo = memoOfTx(old, map);
+
+  var dateStr = body.date ? isoAny(body.date) : oldDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error('날짜가 올바르지 않습니다: ' + body.date);
+
+  // 메모 칸에는 [수금방법 · 비고] 를 saveCollection 과 같은 모양으로 넣습니다.
+  // 둘 다 안 보낸 요청이면 원래 메모를 그대로 둡니다.
+  var newMemo = oldMemo;
+  if (body.method !== undefined || body.memo !== undefined) {
+    newMemo = [emptyToBlank(body.method), emptyToBlank(body.memo)].filter(String).join(' · ');
+  }
+
+  sheet.getRange(row, map['일자'] + 1).setValue(dateStr);
+  if (map['금액'] !== undefined) sheet.getRange(row, map['금액'] + 1).setValue(amount);
+  setTxMemo(sheet, map, row, newMemo);
+
+  // 거래처현황 — 누적수금을 차액만큼 옮기고 미수금을 다시 계산
+  var acct = sh(CONFIG.customers);
+  var amap = headerMap(acct);
+  var lastA = acct.getLastRow();
+  if (lastA < 2) throw new Error('거래처 장부가 비어 있습니다.');
+  var arows = acct.getRange(2, 1, lastA - 1, acct.getLastColumn()).getValues();
+  var rowIndex = -1, crow = null;
+  for (var i = 0; i < arows.length; i++) {
+    if (String(arows[i][amap['거래처코드']] === null ? '' : arows[i][amap['거래처코드']]).trim() === code) {
+      rowIndex = i + 2; crow = arows[i]; break;
+    }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+
+  var delta = Math.round((amount - oldAmount) * 100) / 100;
+  if (delta !== 0) {
+    var before = num(crow[amap['누적수금']]);
+    var collected = Math.round((Number(before === '' ? 0 : before) + delta) * 100) / 100;
+    acct.getRange(rowIndex, amap['누적수금'] + 1).setValue(collected);
+
+    if (amap['미수금'] !== undefined) {
+      var unpaidCell = acct.getRange(rowIndex, amap['미수금'] + 1);
+      if (!unpaidCell.getFormula()) {
+        var sales = num(crow[amap['누적매출']]);
+        var beforeUnpaid = num(crow[amap['미수금']]);
+        beforeUnpaid = beforeUnpaid === '' ? 0 : Number(beforeUnpaid);
+        unpaidCell.setValue(sales !== '' ? Number(sales) - collected : beforeUnpaid - delta);
+      }
+    }
+  }
+
+  SpreadsheetApp.flush();   // 미수금 수식이 다시 계산된 뒤 값을 읽는다
+  var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], amap);
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    row: row,
+    delta: delta,
+    record: {
+      row: row,
+      date: dateStr,
+      amount: amount,
+      memo: newMemo
+    },
+    customer: updated
+  };
+}
+
+/** 최근거래내역 한 줄의 메모 — '메모(검침 전~후)' 열이 있으면 그 값, 없으면 '비고' */
+function memoOfTx(r, map) {
+  var col = map['메모(검침 전~후)'] !== undefined ? map['메모(검침 전~후)'] : map['비고'];
+  if (col === undefined) return '';
+  var v = r[col];
+  return String(v === null || v === undefined ? '' : v);
+}
+
+function setTxMemo(sheet, map, row, value) {
+  var col = map['메모(검침 전~후)'] !== undefined ? map['메모(검침 전~후)'] : map['비고'];
+  if (col === undefined) return;
+  sheet.getRange(row, col + 1).setValue(value);
+}
+
+/** 앱이 보낸 row·orig와 맞는 수금 줄을 찾습니다. 못 찾거나 여럿이면 멈춥니다. */
+function findCollectionRow(code, body) {
+  var sheet = sh(CONFIG.transactions);
+  var map = headerMap(sheet);
+  var last = sheet.getLastRow();
+  if (last < 2) throw new Error('거래 내역이 없습니다.');
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var orig = body.orig || {};
+  var has = function (k) { return Object.prototype.hasOwnProperty.call(orig, k); };
+  var key = function (v) { return String(v === null || v === undefined ? '' : v).replace(/\s/g, ''); };
+
+  /* 식별은 거래처코드 + 구분(수금) + 원래 날짜·금액·메모입니다.
+     앱이 보던 그 줄이 맞는지 원래 값과 대조합니다. */
+  function same(r) {
+    var rcode = String(r[map['거래처코드']] === null ? '' : r[map['거래처코드']]).trim();
+    if (rcode !== code) return false;
+    var rtype = String(r[map['구분']] === null ? '' : r[map['구분']]).trim();
+    if (rtype !== '수금') return false;
+    if (map['일자'] !== undefined && has('date') && isoAny(r[map['일자']]) !== isoAny(orig.date)) return false;
+    if (has('amount') && !sameNum(num(r[map['금액']]), num(orig.amount))) return false;
+    if (has('memo') && key(memoOfTx(r, map)) !== key(orig.memo)) return false;
+    return true;
+  }
+
+  var want = Number(body.row);
+  if (want >= 2 && want <= last && same(values[want - 2])) {
+    return { sheet: sheet, map: map, row: want };
+  }
+
+  var hits = [];
+  for (var i = 0; i < values.length; i++) if (same(values[i])) hits.push(i + 2);
+  if (hits.length === 1) return { sheet: sheet, map: map, row: hits[0] };
+  if (!hits.length) throw new Error('해당 수금 기록을 찾지 못했습니다. 앱에서 새로 고침한 뒤 다시 해 주세요.');
+  throw new Error('같은 내용의 수금 기록이 ' + hits.length + '건이라 어느 것인지 가릴 수 없습니다. 앱에서 새로 고침한 뒤 다시 해 주세요.');
 }
 
 /* ------------------------------------------------------------------ */
