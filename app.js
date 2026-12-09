@@ -1518,7 +1518,7 @@
         if (isCol) {
           var rec = t.local && t.colId ? collectionById(t.colId) : null;
           if (rec) acts = colActs(collectRefFromRecord(rec));
-          else if (t.row) acts = colActs(collectRefFromTx(t, c.code));
+          else acts = colActs(collectRefFromTx(t, c.code));
         }
         var spec = String(t.spec || '').replace(/\s/g, '').toLowerCase();
         var vol = spec === 'm³' || spec === 'm3' || /저압/.test(String(t.item || ''));
