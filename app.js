@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.17';
+  var VERSION = '1.4.19';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -1770,14 +1770,12 @@
       return;
     }
 
-    var telSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h3l2 5-2.5 1.5a12 12 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>';
     var srcSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7z"/></svg>';
 
     var html = '<div class="day-group">';
     items.forEach(function (c) {
       var cust = customerForCheck(c);
       var kind = cust ? cust.kind : '';
-      var phone = cust ? cust.phone : '';
 
       var line = [];
       if (c.vessel) line.push(c.vessel);
@@ -1798,7 +1796,6 @@
           (memo ? '<div class="log-memo">' + hlPay(memo) + '</div>' : '') +
           (c.source ? '<div class="vsrc">' + srcSvg + esc(c.source) + '</div>' : '') +
         '</div>' +
-        (phone ? '<button class="vtel" data-tel="' + esc(c.code) + '" aria-label="' + esc(c.name) + ' 전화">' + telSvg + '</button>' : '') +
         checkActs(c) +
       '</div>';
     });
@@ -2480,12 +2477,6 @@
     $('#visitDate').addEventListener('change', function () { setVisitDate(this.value || todayISO()); });
     $('#visitList').addEventListener('click', function (e) {
       if (e.target.closest('[data-ck-edit],[data-ck-del]')) return;
-      var tel = e.target.closest('[data-tel]');
-      if (tel) {
-        var c = findCustomer(tel.getAttribute('data-tel'));
-        if (c && c.phone) location.href = 'tel:' + digits(String(c.phone).split('/')[0]);
-        return;
-      }
       var item = e.target.closest('.log-item');
       if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
     });
