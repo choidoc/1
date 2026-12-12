@@ -29,6 +29,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 거래명세표 PNG를 문자·카카오톡에 넘길 때 쓰는 content:// 공급자.
+             이 앱은 androidx를 쓰지 않아(android.useAndroidX=false) androidx.core의 FileProvider 대신
+             같은 역할을 하는 최소 구현(ReceiptProvider)을 둔다. -->
+        <provider
+            android:name=".ReceiptProvider"
+            android:authorities="com.seowongas.check.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

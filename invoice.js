@@ -671,7 +671,6 @@
       '    </details>' +
       '  </div>' +
       '  <div class="inv-foot">' +
-      '    <button class="inv-btn" type="button" id="invSms">문자</button>' +
       '    <button class="inv-btn" type="button" id="invSave">저장</button>' +
       '    <button class="inv-btn primary" type="button" id="invShare">공유·문자</button>' +
       '  </div>' +
@@ -723,7 +722,6 @@
     });
     wrap.querySelector('#invSave').addEventListener('click', function () { saveImage(); });
     wrap.querySelector('#invShare').addEventListener('click', function () { shareImage(); });
-    wrap.querySelector('#invSms').addEventListener('click', function () { openSms(); });
 
     wrap.querySelector('#invItems').addEventListener('input', function (ev) {
       var t = ev.target;
@@ -864,8 +862,40 @@
     setTimeout(function () { a.remove(); }, 1200);
   }
 
+  /* APK(안드로이드 WebView)에서는 앱이 넣어 주는 다리(window.SG)로
+     사진과 전화번호를 직접 넘깁니다. 일반 브라우저에는 없으니 그대로 지나갑니다. */
+  function nativeBridge() {
+    var b = window.SG;
+    if (!b) return null;
+    if (typeof b.saveBase64 !== 'function' && typeof b.shareReceipt !== 'function') return null;
+    return b;
+  }
+
+  function pngBase64() {
+    return String(ui.canvas.toDataURL('image/png')).split(',')[1] || '';
+  }
+
+  /* 거래처 연락처에서 첫 번째 전화번호의 숫자만 (예: "033-343-1234" → "0333431234") */
+  function firstTel(m) {
+    var raw = String((m.customer && m.customer.tel) || '');
+    var found = raw.match(/0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}/);
+    var digits = (found ? found[0] : raw).replace(/[^0-9]/g, '');
+    if (digits.indexOf('82') === 0 && digits.length > 10) digits = '0' + digits.slice(2);
+    return digits.length >= 9 ? digits : '';
+  }
+
   function saveImage() {
     var name = fileName(ui.model);
+    var bridge = nativeBridge();
+    if (bridge && typeof bridge.saveBase64 === 'function') {
+      try {
+        recalc(ui.model);
+        draw(ui.canvas, ui.model, { scale: 2, css: true });
+        bridge.saveBase64(pngBase64(), 'image/png', name);
+        toast('이미지로 저장했습니다 · ' + name);
+        return;
+      } catch (e) { /* 앱 다리가 안 되면 웹 방식으로 */ }
+    }
     if (ui.dataUrl) {
       clickDownload(ui.dataUrl, name);
       toast('이미지로 저장했습니다 · ' + name);
@@ -887,6 +917,21 @@
   function shareImage() {
     var name = fileName(ui.model);
     var text = summaryText(ui.model);
+
+    /* APK: 명세표 PNG + 거래처 전화번호 + 문자 문구를 안드로이드로 넘긴다.
+       전화번호가 있으면 기본 문자 앱에 사진·본문이 채워진 채로 열리고,
+       없으면 앱이 공유 시트를 연다. */
+    var bridge = nativeBridge();
+    if (bridge && typeof bridge.shareReceipt === 'function') {
+      try {
+        recalc(ui.model);
+        draw(ui.canvas, ui.model, { scale: 2, css: true });
+        var tel = firstTel(ui.model);
+        bridge.shareReceipt(pngBase64(), tel, text, name);
+        toast(tel ? '문자 앱을 엽니다 · ' + name : '공유 화면을 엽니다 · ' + name);
+        return;
+      } catch (e) { /* 앱 다리가 안 되면 아래 웹 방식으로 */ }
+    }
 
     /* 공유 시트가 없으면: 미리 만든 data URL로 바로 공유/저장 */
     if (!(navigator.share && navigator.canShare)) {
@@ -924,22 +969,6 @@
     setTimeout(function () { if (blob && href.indexOf('blob:') === 0) URL.revokeObjectURL(href); }, 30000);
   }
 
-  function openSms() {
-    var tel = String((ui.model.customer && ui.model.customer.tel) || '').replace(/[^0-9]/g, '');
-    var body = summaryText(ui.model);
-    var href = 'sms:' + tel + (body ? '?body=' + encodeURIComponent(body) : '');
-    try {
-      var a = document.createElement('a');
-      a.href = href;
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () { a.remove(); }, 800);
-    } catch (e) {
-      toast('문자 앱을 열지 못했습니다');
-    }
-  }
-
   window.SwgasInvoice = {
     SUPPLIER: SUPPLIER,
     PRICE: PRICE,
@@ -954,6 +983,7 @@
     itemsFromText: itemsFromText,
     fileName: fileName,
     summaryText: summaryText,
+    firstTel: firstTel,
     open: openPanel,
     close: closePanel,
     isOpen: isOpen,

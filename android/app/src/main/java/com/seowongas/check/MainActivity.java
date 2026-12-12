@@ -3,6 +3,7 @@ package com.seowongas.check;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -18,6 +19,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Telephony;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.view.Gravity;
@@ -59,8 +61,8 @@ public class MainActivity extends Activity {
     private static final String SITE_PATH = "/1";
     private static final String DOWNLOAD_SUBDIR = "서원가스";
     private static final int REQ_FILE_CHOOSER = 1001;
-    private static final int APP_VERSION_CODE = 147;
-    private static final String APP_VERSION_NAME = "1.4.7";
+    private static final int APP_VERSION_CODE = 1420;
+    private static final String APP_VERSION_NAME = "1.4.20";
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -494,12 +496,102 @@ public class MainActivity extends Activity {
         }, 450);
     }
 
+    /* ── 거래명세표 공유·문자 ──────────────────────────────────────
+       웹 화면(invoice.js)이 명세표 PNG·전화번호·문구를 넘기면
+       사진을 캐시/share 에 저장해 content:// 주소를 만들고,
+       전화번호가 있으면 기본 문자 앱(삼성/구글)을 사진·본문이 채워진 채로 연다.
+       문자 앱이 못 받거나 번호가 없으면 공유 시트(createChooser)로 연다. */
+    private void doShareReceipt(String base64, String tel, String text, String name) {
+        if (base64 == null || base64.isEmpty()) {
+            toast("명세표 그림을 만들지 못했습니다");
+            return;
+        }
+        try {
+            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+            File dir = ReceiptProvider.shareDir(this);
+            long keepFrom = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+            File[] old = dir.listFiles();
+            if (old != null) {
+                for (File f : old) {
+                    if (f.isFile() && f.lastModified() < keepFrom) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+            }
+            String fileName = sanitize(safeName(
+                    TextUtils.isEmpty(name) ? "거래명세표_" + stamp() + ".png" : name, "image/png"));
+            File out = new File(dir, fileName);
+            FileOutputStream fos = new FileOutputStream(out);
+            fos.write(bytes);
+            fos.close();
+
+            String phone = tel == null ? "" : tel.replaceAll("[^0-9+]", "");
+            String body = text == null ? "" : text;
+            Uri uri = ReceiptProvider.uriFor(this, out);
+
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_TEXT, body);
+            send.putExtra("sms_body", body);
+            if (!phone.isEmpty()) {
+                send.putExtra("address", phone);
+                send.putExtra("addresses", new String[]{phone});
+            }
+            send.setClipData(ClipData.newRawUri("", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            if (!phone.isEmpty()) {
+                String smsPkg = defaultSmsPackage();
+                if (!TextUtils.isEmpty(smsPkg)) {
+                    Intent direct = new Intent(send);
+                    direct.setPackage(smsPkg);
+                    try {
+                        startActivity(direct);
+                        return;
+                    } catch (Exception e) {
+                        /* 기본 문자 앱이 이 방식(사진+주소)을 받지 않으면 공유 시트로 */
+                    }
+                }
+            }
+
+            Intent chooser = Intent.createChooser(send,
+                    phone.isEmpty() ? "거래명세표 공유" : "거래명세표 문자 보내기");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            chooser.setClipData(send.getClipData());
+            try {
+                startActivity(chooser);
+            } catch (Exception e) {
+                toast("공유 화면을 열지 못했습니다");
+            }
+        } catch (Exception e) {
+            toast("명세표를 넘기지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    /** 폰에 정한 기본 문자 앱의 패키지 이름(없으면 null). */
+    private String defaultSmsPackage() {
+        try {
+            return Telephony.Sms.getDefaultSmsPackage(this);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /* ── JS 다리 ──────────────────────────────────────────────────── */
     private class Bridge {
         @JavascriptInterface
         public void saveBase64(String base64, String mime, String name) {
             if (base64 == null) return;
             saveBase64ToDownloads(base64, mime, name);
+        }
+
+        /** 거래명세표 PNG(base64) + 거래처 전화번호 + 문자 문구를 받아 문자·공유로 넘긴다. */
+        @JavascriptInterface
+        public void shareReceipt(String base64, String tel, String text, String name) {
+            final String b64 = base64, phone = tel, body = text, fileName = name;
+            mainHandler.post(() -> doShareReceipt(b64, phone, body, fileName));
         }
 
         @JavascriptInterface

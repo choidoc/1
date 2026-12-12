@@ -7,7 +7,7 @@
 | --- | --- |
 | 앱 이름 | 서원가스 현장체크 |
 | 패키지 | `com.seowongas.check` |
-| 버전 | versionCode 147 / versionName 1.4.7 |
+| 버전 | versionCode 1420 / versionName 1.4.20 |
 | 최소/대상 SDK | 24 (Android 7.0) / 34 (Android 14) |
 | 시작 URL | `https://choidoc.github.io/1/` |
 
@@ -18,6 +18,14 @@
 - `tel:` 링크는 전화 앱(다이얼)으로, 카카오맵·네이버지도(`map.kakao.com`, `map.naver.com`, `kakaomap://`, `nmap://`) 등은 해당 앱/브라우저로 넘깁니다.
 - 안전점검표 **PNG·JSON 저장**: 페이지의 `blob:`/`data:` 다운로드를 가로채 `다운로드/서원가스/` 폴더에 저장합니다(Android 10+는 MediaStore, 그 아래는 앱 전용 폴더).
 - 안전점검표 **인쇄**: `window.print()`를 가로채 안드로이드 인쇄(PrintManager, A4)로 넘기고, 인쇄 전후 `beforeprint`/`afterprint` 이벤트를 대신 보내 종이 양식 배치가 되게 합니다.
+- **거래명세표 공유·문자**(v1.4.20): 웹 화면(`invoice.js`)이 명세표 PNG(base64)·거래처 전화번호·요약 글을
+  `SG.shareReceipt(base64, tel, text, name)` 로 넘기면, 앱이 PNG를 `cache/share/` 에 저장해 `content://` 주소를 만들고
+  `ACTION_SEND`(`type=image/png`, `EXTRA_STREAM`, `sms_body`, `address`/`addresses`)로 엽니다. 전화번호가 있으면
+  기본 문자 앱(`Telephony.Sms.getDefaultSmsPackage`)으로 먼저 열고, 그 앱이 못 받으면 `createChooser` 공유 시트로 넘어갑니다.
+  전화번호가 없으면 곧바로 공유 시트를 엽니다. 이 앱은 androidx를 쓰지 않아(`android.useAndroidX=false`) androidx.core의
+  FileProvider 대신 같은 역할을 하는 `ReceiptProvider`(`com.seowongas.check.files`)를 두었습니다 — 앱 캐시의 `share/` 폴더만
+  읽기 전용으로 열어 주고, `Intent.FLAG_GRANT_READ_URI_PERMISSION`으로 잠깐만 허용합니다. 그래서 `res/xml/file_paths.xml`은 두지 않습니다.
+- **거래명세표 저장**(v1.4.20): `저장`도 `SG.saveBase64`로 바로 받아 `다운로드/서원가스/` 에 저장합니다(페이지 다운로드 가로채기에 기대지 않음).
 - 안드로이드 뒤로가기 = WebView 뒤로가기.
 - 상태바 `#0b1220`, 포인트 색 `#0b57d0`.
 
@@ -37,7 +45,7 @@ JDK 17과 Android SDK(build-tools 34.0.0, platform 34)만 있으면 됩니다.
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk     # build-tools/34.0.0, platforms/android-34 필요
-bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.7.apk
+bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.20.apk
 ```
 
 ### 3) Gradle

@@ -20,8 +20,8 @@ android {
         applicationId = "com.seowongas.check"
         minSdk = 24
         targetSdk = 34
-        versionCode = 147
-        versionName = "1.4.7"
+        versionCode = 1420
+        versionName = "1.4.20"
     }
 
     signingConfigs {
