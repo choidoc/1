@@ -527,16 +527,9 @@
     return '거래명세표_' + who + '_' + String(m.date || '').replace(/-/g, '') + '.png';
   }
 
+  /* 공유·문자로 보낼 본문 — 거래 내역 요약 대신 고정 안내 4줄 (v1.4.21) */
   function summaryText(m) {
-    var lines = ['[서원가스] ' + m.date + ' 거래명세표'];
-    (m.items || []).forEach(function (it) {
-      if (!it.name) return;
-      lines.push('- ' + it.name + (it.spec ? ' ' + it.spec : '') +
-        (it.qty !== '' ? ' ' + money(it.qty) : '') + ' · ' + money(it.amount) + '원');
-    });
-    lines.push('합계 ' + money(m.total) + '원 / 총미수금 ' + money(m.unpaid) + '원');
-    lines.push('입금계좌 : 농협 307088-51-089207 서원가스 최병석');
-    return lines.join('\n');
+    return '[거래명세서]\n안녕하세요. 고객님.\n요청하신 거래명세서 입니다.\n감사합니다.';
   }
 
   /* ══════════════════════════════════════════════════════════════
