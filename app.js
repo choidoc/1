@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.21';
+  var VERSION = '1.4.22';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -70,7 +70,8 @@
     editRef: null,         // 수정 중인 체크 기록
     delRef: null,          // 삭제 확인 중인 체크 기록
     ckMap: {},             // 화면에 그린 체크 기록 참조 (키 → 기록)
-    ckSeq: 0
+    ckSeq: 0,
+    unpaid: null          // 📅 날짜별 거래 내역 시트 {code, range, kind, tx}
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -1395,7 +1396,7 @@
   /* 시트에서 이 거래처의 체크·거래를 다시 받아 상세를 다시 그립니다 */
   function refreshDetail(code) {
     if (!state.meta.url) return Promise.resolve();
-    return apiGet('action=customer&code=' + encodeURIComponent(code)).then(function (d) {
+    return apiGet('action=customer&code=' + encodeURIComponent(code) + '&tx=600').then(function (d) {
       if (!d || !d.ok) return;
       if (d.customer) {
         var i = state.customers.findIndex(function (x) { return String(x.code) === String(code); });
@@ -1473,7 +1474,7 @@
     html += '<div class="money">' +
       moneyCell('누적 매출', c.sales) +
       moneyCell('누적 수금', c.collected) +
-      moneyCell('미수금', c.unpaid, Number(c.unpaid) > 0) +
+      unpaidCell(c) +
       '</div>';
     html += '</div>';
 
@@ -1503,7 +1504,8 @@
     html += '</div>';
 
     // 최근 거래
-    html += '<div class="block"><div class="block-title">최근 거래 내역 <span class="right">V020 장부</span></div>';
+    html += '<div class="block"><div class="block-title">최근 거래 내역 <span class="right">V020 장부</span>' +
+      '<button class="blk-more" id="detailTxMore" type="button">전체 보기 ›</button></div>';
     if (!tx && !localTx.length) {
       html += '<div class="loading-line">' + (state.meta.url ? '불러오는 중…' : '시트를 연결하면 거래 내역이 보입니다') + '</div>';
     } else if (!txAll.length) {
@@ -1577,6 +1579,11 @@
     if (dcol) dcol.onclick = function () { openCollect(c.code); };
     var dstop = $('#detailStop');
     if (dstop) dstop.onclick = function () { openStop(c.code); };
+    /* 💰 미수금 칸·거래 내역 전체 보기 → 작년까지 날짜별 내역 */
+    var dub = $('#detailUnpaidBtn');
+    if (dub) dub.onclick = function () { openUnpaid(c.code); };
+    var dmore = $('#detailTxMore');
+    if (dmore) dmore.onclick = function () { openUnpaid(c.code); };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     var dinv = $('#detailInvoice');
     if (dinv) dinv.onclick = function () {
@@ -1607,6 +1614,224 @@
     return '<div class="m"><div class="k">' + esc(k) + '</div>' +
       '<div class="v' + (red ? ' red' : '') + '">' + fmtMoney(v) +
       '<small>' + fmtNum(v) + '원</small></div></div>';
+  }
+
+  /* 미수금 칸 — 눌러서 작년까지 날짜별 거래 내역을 봅니다 (0원이어도 열립니다) */
+  function unpaidCell(c) {
+    var n = Number(c.unpaid || 0);
+    return '<button type="button" class="m m-btn" id="detailUnpaidBtn" aria-haspopup="dialog">' +
+      '<div class="k">미수금 <b class="m-go" aria-hidden="true">내역 ›</b></div>' +
+      '<div class="v' + (n > 0 ? ' red' : '') + '">' + fmtMoney(c.unpaid) +
+      '<small>' + fmtNum(c.unpaid) + '원</small></div></button>';
+  }
+
+  /* ── 📅 미수·거래 내역 (작년까지 날짜별) ─────────────────────── */
+
+  function upYear() { return new Date().getFullYear(); }
+
+  function upFrom(range) {
+    if (range === 'prev') return (upYear() - 1) + '-01-01';
+    if (range === 'year') return upYear() + '-01-01';
+    return '';
+  }
+
+  /* 2025.03.10 — 어느 해 거래인지 한눈에 */
+  function fmtDateFull(s) {
+    var d = parseDate(s);
+    if (!d) return '—';
+    return d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate());
+  }
+
+  /* 이 거래가 미수금을 얼마나 움직였는지 (매출 +, 수금 −) */
+  function txDelta(t) {
+    var amt = Number(t.amount || 0);
+    return String(t.type) === '수금' ? -amt : amt;
+  }
+
+  /* 최신순 — 같은 날짜 안에서는 시트에 적힌 역순(수금 → 매출)이라
+     잔액이 하루 안에서도 거꾸로 자연스럽게 이어진다 */
+  function upSort(list) {
+    var arr = (list || []).slice();
+    arr.sort(function (a, b) {
+      var x = String(a.date || ''), y = String(b.date || '');
+      return x < y ? 1 : (x > y ? -1 : 0);
+    });
+    var out = [], i = 0;
+    while (i < arr.length) {
+      var j = i;
+      while (j < arr.length && String(arr[j].date) === String(arr[i].date)) j++;
+      out = out.concat(arr.slice(i, j).reverse());
+      i = j;
+    }
+    return out;
+  }
+
+  /* 시트에서 받은 수금 줄과 이 폰에서 방금 남긴 수금을 겹치지 않게 합친다 */
+  function mergeLocalTx(code, tx) {
+    var remoteCount = {};
+    (tx || []).forEach(function (t) {
+      if (String(t.type) !== '수금') return;
+      var k = String(t.date) + '|' + Number(t.amount);
+      remoteCount[k] = (remoteCount[k] || 0) + 1;
+    });
+    var localTx = state.collections.filter(function (x) { return String(x.code) === String(code); })
+      .filter(function (x) {
+        var k = String(x.date) + '|' + Number(x.amount);
+        if (remoteCount[k]) { remoteCount[k]--; return false; }
+        return true;
+      })
+      .map(function (x) {
+        return {
+          date: x.date, type: '수금', item: '수금', spec: '', amount: x.amount,
+          memo: [x.method, x.memo].filter(String).join(' · '), local: true, colId: x.id
+        };
+      });
+    return (tx || []).concat(localTx);
+  }
+
+  function openUnpaid(code) {
+    var c = findCustomer(code);
+    if (!c) return;
+    var same = state.unpaid && String(state.unpaid.code) === String(code);
+    state.unpaid = {
+      code: String(code),
+      range: (same && state.unpaid.range) || 'prev',
+      kind: (same && state.unpaid.kind) || 'all',
+      tx: null
+    };
+    renderUnpaid();
+    openSheet('#unpaidSheet');
+    var cached = state.txCache[c.code] || state.txCache[String(c.code)] || null;
+    if (cached && cached.length > 30) {
+      state.unpaid.tx = cached;
+      renderUnpaid();
+      return;
+    }
+    if (!state.meta.url) {
+      state.unpaid.tx = cached || [];
+      renderUnpaid();
+      return;
+    }
+    apiGet('action=customer&code=' + encodeURIComponent(code) + '&tx=600')
+      .then(function (d) {
+        if (!state.unpaid || String(state.unpaid.code) !== String(code)) return;
+        if (!d || !d.ok) throw new Error((d && d.error) || 'fail');
+        if (d.customer) {
+          var i = state.customers.findIndex(function (x) { return String(x.code) === String(code); });
+          if (i >= 0) state.customers[i] = d.customer;
+          save();
+        }
+        var tx = d.transactions || [];
+        state.txCache[c.code] = tx;
+        try { sessionStorage.setItem('swgas.tx.' + c.code, JSON.stringify(tx)); } catch (e) {}
+        if (!state.unpaid || String(state.unpaid.code) !== String(code)) return;
+        state.unpaid.tx = tx;
+        renderUnpaid();
+      })
+      .catch(function () {
+        if (!state.unpaid || String(state.unpaid.code) !== String(code)) return;
+        if (!state.unpaid.tx) state.unpaid.tx = cached || [];
+        renderUnpaid();
+      });
+  }
+
+  function upChip(attr, val, label, on) {
+    return '<button type="button" class="qchip" ' + attr + '="' + esc(val) + '" aria-pressed="' +
+      (on ? 'true' : 'false') + '">' + esc(label) + '</button>';
+  }
+
+  function renderUnpaid() {
+    var st = state.unpaid;
+    if (!st) return;
+    var c = findCustomer(st.code);
+    if (!c) return;
+    var unpaidNow = Number(c.unpaid || 0);
+
+    $('#unpaidTitle').textContent = (c.name || '거래처') + ' · 날짜별 거래 내역';
+    $('#unpaidSub').textContent = '현재 미수금 ' + fmtNum(unpaidNow) + '원 (누적 매출 ' +
+      fmtNum(c.sales) + ' · 수금 ' + fmtNum(c.collected) + ')';
+
+    var html = '';
+    html += '<div class="up-chips">' +
+      upChip('data-urange', 'prev', '작년부터 (' + (upYear() - 1) + '~)', st.range === 'prev') +
+      upChip('data-urange', 'year', '올해만 (' + upYear() + ')', st.range === 'year') +
+      upChip('data-urange', 'all', '전체 기간', st.range === 'all') +
+      '</div>';
+    html += '<div class="up-chips sm">' +
+      upChip('data-ukind', 'all', '전체', st.kind === 'all') +
+      upChip('data-ukind', 'sales', '매출만', st.kind === 'sales') +
+      upChip('data-ukind', 'collect', '수금만', st.kind === 'collect') +
+      '</div>';
+
+    /* 시트에서 받은 거래 + 이 폰에서 방금 남긴 수금을 합쳐 최신순으로 */
+    var all = upSort(mergeLocalTx(st.code, st.tx || []));
+    /* 잔액 흐름 — 지금 미수금에서 최신순으로 거꾸로 가감해 각 거래 직후의 잔액 */
+    var run = unpaidNow;
+    all.forEach(function (t) { t._bal = run; run -= txDelta(t); });
+
+    var from = upFrom(st.range);
+    var rows = all.filter(function (t) { return !from || String(t.date || '') >= from; });
+    if (st.kind === 'sales') rows = rows.filter(function (t) { return String(t.type) !== '수금'; });
+    else if (st.kind === 'collect') rows = rows.filter(function (t) { return String(t.type) === '수금'; });
+
+    var sales = 0, cols = 0;
+    rows.forEach(function (t) {
+      var amt = Number(t.amount || 0);
+      if (String(t.type) === '수금') cols += amt; else sales += amt;
+    });
+    html += '<div class="up-sum">' +
+      '<div class="cell"><span class="k">매출 합계</span><b class="out">+' + fmtNum(sales) + '</b></div>' +
+      '<div class="cell"><span class="k">수금 합계</span><b class="in">−' + fmtNum(cols) + '</b></div>' +
+      '<div class="cell"><span class="k">차액</span><b>' + fmtNum(sales - cols) + '</b></div>' +
+      '<div class="cell"><span class="k">건수</span><b>' + fmtNum(rows.length) + '건</b></div>' +
+      '</div>';
+
+    if (!st.tx) {
+      html += '<div class="loading-line">거래 내역을 불러오는 중…</div>';
+    } else if (!rows.length) {
+      html += '<div class="loading-line">이 기간에 거래 내역이 없습니다</div>';
+    } else {
+      html += '<ul class="hist tx-row up-list">';
+      rows.forEach(function (t) { html += upRow(t, st.kind === 'all'); });
+      html += '</ul>';
+      if (st.kind === 'all') {
+        html += '<div class="up-note">잔액은 그 거래 직후의 미수금입니다 · 최신순</div>';
+      }
+    }
+
+    $('#unpaidBody').innerHTML = html;
+  }
+
+  /* 날짜별 내역 한 줄 — 품목·규격·사용량·지침·수금방법과 잔액 */
+  function upRow(t, showBal) {
+    var amt = Number(t.amount || 0);
+    var isCol = String(t.type) === '수금';
+    var bal = (showBal && t._bal != null)
+      ? '<small class="bal">잔액 ' + fmtNum(t._bal) + '원</small>' : '';
+    var spec = String(t.spec || '').replace(/\s/g, '').toLowerCase();
+    var vol = spec === 'm³' || spec === 'm3' || /저압/.test(String(t.item || ''));
+
+    if (vol && !isCol) {
+      var q = txQty(t);
+      var sub = [];
+      if (t.memo) sub.push('지침 ' + t.memo);
+      if (t.price !== '' && t.price != null && Number(t.price) > 0) sub.push('단가 ' + fmtNum(t.price) + '원');
+      sub.push('매출');
+      return '<li class="vol"><span class="d">' + esc(fmtDateFull(t.date)) + '</span>' +
+        '<span class="b"><div class="main">' +
+          (q !== '' ? '<b class="q">' + esc(fmtNum(q)) + '</b><span class="u">m³</span>' : '<span class="u">체적</span>') +
+          '<span class="tag">' + esc(t.item || '') + '</span></div>' +
+        '<div class="sub">' + esc(sub.join(' · ')) + '</div></span>' +
+        '<span class="up-amt"><span class="amt out">+' + fmtNum(amt) + '</span>' + bal + '</span></li>';
+    }
+
+    return '<li><span class="d">' + esc(fmtDateFull(t.date)) + '</span>' +
+      '<span class="b"><div class="main">' + esc(t.item || (isCol ? '수금' : '-')) +
+        (t.spec ? ' ' + esc(t.spec) : '') + '</div>' +
+      '<div class="sub">' + esc(isCol ? (t.memo || '수금')
+        : (String(t.type || '') + (t.memo ? ' · ' + t.memo : ''))) + '</div></span>' +
+      '<span class="up-amt"><span class="amt ' + (isCol ? 'in' : 'out') + '">' +
+        (isCol ? '−' : '+') + fmtNum(amt) + '</span>' + bal + '</span></li>';
   }
 
   /* ------------------------------ 기록 탭 ------------------------------ */
@@ -2430,6 +2655,18 @@
 
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
+
+    /* 📅 미수·거래 내역 — 기간·구분 칩 */
+    $('#unpaidClose').addEventListener('click', function () { closeSheet('#unpaidSheet'); });
+    $('#unpaidBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-urange], [data-ukind]');
+      if (!b || !state.unpaid) return;
+      var r = b.getAttribute('data-urange');
+      var k = b.getAttribute('data-ukind');
+      if (r) state.unpaid.range = r;
+      if (k) state.unpaid.kind = k;
+      renderUnpaid();
+    });
 
     // ✏️ 체크 기록 수정·삭제 (기록 목록·방문 목록·상세 어디서든)
     document.addEventListener('click', function (e) {

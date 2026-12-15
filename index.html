@@ -221,7 +221,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.21</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.22</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -454,6 +454,21 @@
     <button class="btn invoice" id="detailInvoice">🧾 명세표</button>
     <button class="btn primary" id="detailCheck">체크 기록</button>
   </div>
+</section>
+
+<!-- 📅 미수·거래 내역 (작년까지 날짜별) — 상세의 '미수금' 칸을 누르면 열립니다 -->
+<section class="sheet tall" id="unpaidSheet" role="dialog" aria-modal="true" aria-labelledby="unpaidTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="unpaidTitle">날짜별 거래 내역</h2>
+      <div class="s" id="unpaidSub"></div>
+    </div>
+    <button class="close-x" id="unpaidClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body" id="unpaidBody"></div>
 </section>
 
 <!-- 🚫 거래중지 확인 -->

@@ -29,7 +29,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.3.3';
+var VERSION = '1.3.4';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -38,7 +38,7 @@ var CONFIG = {
   inspections: '안전점검표',
   bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
   customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
-  customerTx: 60          // 거래처 상세에 내려줄 거래 건수
+  customerTx: 600          // 거래처 상세에 내려줄 거래 건수 (작년까지 날짜별 내역에 쓰려고 늘림)
 };
 
 /* ------------------------------------------------------------------ */
@@ -60,7 +60,7 @@ function doGet(e) {
     } else if (action === 'bootstrap') {
       out = bootstrap(p);
     } else if (action === 'customer') {
-      out = customerDetail(p.code);
+      out = customerDetail(p.code, p.tx);
     } else if (action === 'getInspections') {
       out = getInspections(p.limit);
     } else {
@@ -141,9 +141,10 @@ function bootstrap(p) {
   };
 }
 
-function customerDetail(code) {
+function customerDetail(code, txLimit) {
   code = String(code || '').trim();
   if (!code) throw new Error('거래처코드가 없습니다.');
+  txLimit = Math.max(1, Math.min(Number(txLimit) || CONFIG.customerTx, 2000));
 
   var sheet = sh(CONFIG.customers);
   var map = headerMap(sheet);
@@ -160,7 +161,7 @@ function customerDetail(code) {
     time: nowIso(),
     customer: customer,
     checks: checksFor(code, CONFIG.customerChecks),
-    transactions: transactionsFor(code, CONFIG.customerTx)
+    transactions: transactionsFor(code, txLimit)
   };
 }
 
