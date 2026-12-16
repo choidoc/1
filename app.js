@@ -1904,9 +1904,9 @@
     order.forEach(function (code) {
       var c = findCustomer(code);
       if (!c || isStopped(c)) return;
+      var it = by[code];
       var dv = dueInfo(c);
       if (dv.days !== null && dv.days < (it.low ? LOW_RECENT_DAYS : RECENT_DAYS)) return;   // 최근에 다녀온 곳은 뺀다
-      var it = by[code];
       items.push({
         code: code, name: c.name, kind: c.kind,
         lastYear: it.lastYear || '', low: !!it.low, level: it.level,
