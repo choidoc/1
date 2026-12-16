@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.21">
+<link rel="stylesheet" href="styles.css?v=1.4.23">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -65,6 +65,7 @@
       <div class="list-count" id="listCount">거래처</div>
       <button class="sort-btn" id="sortBtn">매달 먼저</button>
     </div>
+    <div class="sum-bar hidden" id="sumBar"></div>
     <div class="list" id="list"></div>
     <button class="load-more hidden" id="loadMore">더 보기</button>
   </main>
@@ -75,6 +76,9 @@
       <h1 class="tab-title">방문 기록</h1>
       <p class="tab-sub">날짜를 골라 그날 들른 거래처를 봅니다</p>
     </div>
+
+    <!-- 🗓️ 오늘 들를 만한 곳 (잔량 부족 · 작년 이맘때) -->
+    <div class="suggest" id="visitSuggest" hidden></div>
 
     <div class="visit-panel">
       <div class="visit-nav" role="group" aria-label="날짜 이동">
@@ -221,7 +225,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.22</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.23</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -591,7 +595,40 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="invoice.js?v=1.4.21"></script>
-<script src="app.js?v=1.4.21"></script>
+<!-- 🧾 사업자번호 · 세금계산서 발행 대상 -->
+<section class="sheet" id="infoSheet" role="dialog" aria-modal="true" aria-labelledby="infoTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="infoTitle">사업자번호 · 세금계산서</h2>
+      <div class="s" id="infoSub"></div>
+    </div>
+    <button class="close-x" id="infoClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <div class="block">
+      <div class="block-title">사업자등록번호 <span class="right">000-00-00000</span></div>
+      <input class="input" id="infoBizNo" type="text" inputmode="numeric" placeholder="예) 863-01-03104" autocomplete="off">
+      <div class="usage-row"><span class="muted" id="infoBizHint">번호를 넣으면 말일 전자세금계산서 발행 때 바로 찾을 수 있습니다</span></div>
+    </div>
+    <div class="block">
+      <div class="block-title">전자세금계산서 발행 대상</div>
+      <label class="switch-row" for="infoTax">
+        <span class="switch-text">이 거래처에 세금계산서를 끊습니다</span>
+        <span class="switch"><input type="checkbox" id="infoTax"><span class="knob"></span></span>
+      </label>
+      <div class="mp-note">켜 두면 거래처 목록·상세에 <b>세금계산서</b> 배지가 붙습니다.</div>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" id="infoCancel">취소</button>
+    <button class="btn primary" id="infoSave">저장</button>
+  </div>
+</section>
+
+<script src="invoice.js?v=1.4.23"></script>
+<script src="app.js?v=1.4.23"></script>
 </body>
 </html>

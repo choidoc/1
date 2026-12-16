@@ -15,7 +15,9 @@
  *   거래처현황   : 거래처코드, 거래처명, 연락처, 주소, 최근체크일, 최근계량기,
  *                  용기상태, 최근검침일(V020), 최근검침(V020), 누적매출, 누적수금,
  *                  미수금, 비고, 연락처표시, 연락처 원본명, 구분, 최근잔량,
- *                  공급처, 체적단가(원/m³), 단가기준(예 2026-11-30 저압)
+ *                  공급처, 체적단가(원/m³), 단가기준(예 2026-11-30 저압),
+ *                  사업자번호, 세금계산서(‘Y’면 전자세금계산서 발행 대상)
+ *                  (U·V열은 1.3.5에서 추가 — 없으면 saveCustomerInfo가 머리글을 만듭니다)
  *   방문·체크기록: 일자, 요일, 거래처코드, 거래처명, 계량기, 용기상태,
  *                  원본 메모, 출처, 잔량(%), 사용량
  *   최근거래내역 : 일자, 거래처코드, 거래처명, 구분, 품목, 규격, 수량, 단가, 금액,
@@ -29,7 +31,7 @@
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
  */
 
-var VERSION = '1.3.4';
+var VERSION = '1.3.5';
 
 var CONFIG = {
   customers: '거래처현황',
@@ -63,6 +65,10 @@ function doGet(e) {
       out = customerDetail(p.code, p.tx);
     } else if (action === 'getInspections') {
       out = getInspections(p.limit);
+    } else if (action === 'inspectionSummary') {
+      out = inspectionSummary();
+    } else if (action === 'visitSuggest') {
+      out = visitSuggest();
     } else {
       out = { ok: false, error: '알 수 없는 요청: ' + action };
     }
@@ -91,6 +97,7 @@ function doPost(e) {
       else if (action === 'stopCustomer') out = stopCustomer(body);
       else if (action === 'clearUnpaid') out = clearUnpaid(body);
       else if (action === 'saveInspection') out = saveInspection(body);
+      else if (action === 'saveCustomerInfo') out = saveCustomerInfo(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
     } finally {
@@ -1205,6 +1212,186 @@ function getInspections(limit) {
   return { ok: true, version: VERSION, time: nowIso(), count: rows.length, rows: rows };
 }
 
+/** 안전점검표 요약 — 거래처별 점검 여부만 가볍게(서명 이미지 없이) 돌려준다.
+ *  앱 목록·상세의 ‘최근 점검일 / 미점검’ 표시에 씁니다. */
+function inspectionSummary() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.inspections);
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { ok: true, version: VERSION, time: nowIso(), count: 0, rows: [] };
+  }
+  var map = headerMap(sheet);
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+  var out = [];
+  for (var i = 0; i < values.length; i++) {
+    var r = values[i];
+    var code = String(r[map['거래처코드']] === null || r[map['거래처코드']] === undefined ? '' : r[map['거래처코드']]).trim();
+    var name = String(r[map['거래처명']] || '');
+    if (!code && !name) continue;
+    out.push({
+      code: code,
+      name: name,
+      date: fmtDate(r[map['점검연월일']]),
+      savedAt: String(r[map['점검일시']] || ''),
+      supplierSigned: map['공급자서명유무'] !== undefined ? String(r[map['공급자서명유무']] || '') !== '' : '',
+      consumerSigned: map['소비자서명유무'] !== undefined ? String(r[map['소비자서명유무']] || '') !== '' : ''
+    });
+  }
+  return { ok: true, version: VERSION, time: nowIso(), count: out.length, rows: out };
+}
+
+/** 🗓️ 방문 탭 추천 — ① 잔량 25% 이하 ② 작년 이맘때(±7일) 방문·매출이 있던 곳.
+ *  작년 이맘때 곳은 21일 안에, 잔량 부족은 7일 안에 다녀왔으면 뺀다. */
+function visitSuggest() {
+  var LOW = 25, RECENT = 21, LOW_RECENT = 7, CAP = 15;
+
+  var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+  var now = new Date();
+  var today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), dd = Number(today.slice(8, 10));
+  var lyDate = new Date(y - 1, m - 1, dd);          // 작년 같은 날
+  var from = Utilities.formatDate(new Date(lyDate.getFullYear(), lyDate.getMonth(), lyDate.getDate() - 7), tz, 'yyyy-MM-dd');
+  var to = Utilities.formatDate(new Date(lyDate.getFullYear(), lyDate.getMonth(), lyDate.getDate() + 7), tz, 'yyyy-MM-dd');
+
+  var ly = {};
+  var checks = sh(CONFIG.checks);
+  if (checks.getLastRow() > 1) {
+    var cmap = headerMap(checks);
+    var cv = checks.getRange(2, 1, checks.getLastRow() - 1, checks.getLastColumn()).getValues();
+    for (var i = 0; i < cv.length; i++) {
+      var r = cv[i];
+      var d = isoAny(r[cmap['일자']]);
+      var code = String(r[cmap['거래처코드']] === null ? '' : r[cmap['거래처코드']]).trim();
+      if (!code || !d || d < from || d > to) continue;
+      if (!ly[code] || d > ly[code]) ly[code] = d;
+    }
+  }
+
+  var tx = sh(CONFIG.transactions);
+  if (tx.getLastRow() > 1) {
+    var tmap = headerMap(tx);
+    var tv = tx.getRange(2, 1, tx.getLastRow() - 1, tx.getLastColumn()).getValues();
+    for (var j = 0; j < tv.length; j++) {
+      var r2 = tv[j];
+      var d2 = isoAny(r2[tmap['일자']]);
+      var code2 = String(r2[tmap['거래처코드']] === null ? '' : r2[tmap['거래처코드']]).trim();
+      if (!code2 || !d2 || d2 < from || d2 > to) continue;
+      if (!ly[code2] || d2 > ly[code2]) ly[code2] = d2;
+    }
+  }
+
+  var acct = sh(CONFIG.customers);
+  var amap = headerMap(acct);
+  var rows = acct.getLastRow() > 1 ? acct.getRange(2, 1, acct.getLastRow() - 1, acct.getLastColumn()).getValues() : [];
+  var todayMs = new Date(y, m - 1, dd).getTime();
+  var items = [];
+  for (var k = 0; k < rows.length; k++) {
+    var c = customerFromRow(rows[k], amap);
+    if (!c || !c.code) continue;
+    if (String(c.note || '').indexOf('거래중지') >= 0) continue;
+    var lv = c.level;
+    var isLow = lv !== '' && lv !== null && Number(lv) <= LOW;
+    var lyDateS = ly[c.code] || '';
+    if (!isLow && !lyDateS) continue;
+
+    var last = c.lastCheck || '';
+    if (c.lastReadingDate && c.lastReadingDate > last) last = c.lastReadingDate;
+    var days = null;
+    if (last) {
+      var p = last.split('-');
+      if (p.length === 3) days = Math.round((todayMs - new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getTime()) / 86400000);
+    }
+    var lim = isLow ? LOW_RECENT : RECENT;
+    if (days !== null && days < lim) continue;
+    items.push({
+      c: c.code, n: c.name, k: c.kind || '',
+      lv: isLow ? Number(lv) : '', ly: lyDateS, d: days, lc: last, sp: c.supplier || ''
+    });
+  }
+  items.sort(function (a, b) {
+    var la = a.lv !== '' ? 1 : 0, lb = b.lv !== '' ? 1 : 0;
+    if (la !== lb) return lb - la;
+    if (la && a.lv !== b.lv) return a.lv - b.lv;
+    var da = a.d === null ? 100000 : a.d, db = b.d === null ? 100000 : b.d;
+    return db - da;
+  });
+
+  return {
+    ok: true, version: VERSION, time: nowIso(), today: today, window: { from: from, to: to },
+    counts: {
+      low: items.filter(function (x) { return x.lv !== ''; }).length,
+      lastYear: items.filter(function (x) { return x.ly; }).length,
+      total: items.length
+    },
+    items: items.slice(0, CAP)
+  };
+}
+
+/** 머리글에 없는 열이 있으면 시트 맨 오른쪽에 만들어 넣고, 다시 읽은 머리글 map을 돌려준다. */
+function ensureColumns(sheet, names) {
+  var map = headerMap(sheet);
+  var missing = [];
+  for (var i = 0; i < names.length; i++) {
+    if (map[names[i]] === undefined) missing.push(names[i]);
+  }
+  if (missing.length) {
+    var startCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, startCol, 1, missing.length).setValues([missing]).setFontWeight('bold');
+    map = headerMap(sheet);
+  }
+  return map;
+}
+
+/** 사업자등록번호를 ‘000-00-00000’ 모양으로 (숫자 10자리만 들어오면 다듬는다). */
+function bizNoText(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim();
+  if (!s) return '';
+  var d = s.replace(/[^0-9]/g, '');
+  if (d.length === 10) return d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5);
+  return s.slice(0, 24);
+}
+
+/** 세금계산서 발행 대상 표시 — Y·O·대상·true 를 모두 ‘대상’으로 본다. */
+function taxFlag(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim().toUpperCase();
+  return s === 'Y' || s === 'O' || s === 'TRUE' || s === '1' || s === '대상';
+}
+
+/** 거래처의 사업자번호·세금계산서 발행 대상 저장 (거래처현황 U·V열). */
+function saveCustomerInfo(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+
+  var sheet = sh(CONFIG.customers);
+  var map = ensureColumns(sheet, ['사업자번호', '세금계산서']);
+
+  var last = sheet.getLastRow();
+  if (last < 2) throw new Error('거래처가 없습니다.');
+  var rows = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var rowIndex = -1;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][map['거래처코드']] === null ? '' : rows[i][map['거래처코드']]).trim() === code) {
+      rowIndex = i + 2;
+      break;
+    }
+  }
+  if (rowIndex < 0) throw new Error('거래처를 찾을 수 없습니다: ' + code);
+
+  var changed = {};
+  if (body.bizNo !== undefined && body.bizNo !== null) {
+    var biz = bizNoText(body.bizNo);
+    sheet.getRange(rowIndex, map['사업자번호'] + 1).setValue(biz);
+    changed.bizNo = biz;
+  }
+  if (body.taxInvoice !== undefined && body.taxInvoice !== null) {
+    var tax = taxFlag(body.taxInvoice) ? 'Y' : '';
+    sheet.getRange(rowIndex, map['세금계산서'] + 1).setValue(tax);
+    changed.taxInvoice = tax;
+  }
+
+  var updated = customerFromRow(sheet.getRange(rowIndex, 1, 1, sheet.getLastColumn()).getValues()[0], map);
+  return { ok: true, version: VERSION, time: nowIso(), row: rowIndex, changed: changed, customer: updated };
+}
+
 /** 점검표 한 건 저장 — 같은 날 같은 거래처 점검이 있으면 그 줄을 갱신한다. */
 function saveInspection(body) {
   var sheet = inspectionsSheet();
@@ -1374,7 +1561,9 @@ function customerFromRow(r, map) {
     supplier: map['공급처'] !== undefined ? String(r[map['공급처']] || '').trim() : '',
     level: map['최근잔량'] !== undefined ? num(r[map['최근잔량']]) : '',
     unitPrice: map['체적단가'] !== undefined ? num(r[map['체적단가']]) : '',
-    priceBasis: map['단가기준'] !== undefined ? String(r[map['단가기준']] || '') : ''
+    priceBasis: map['단가기준'] !== undefined ? String(r[map['단가기준']] || '') : '',
+    bizNo: map['사업자번호'] !== undefined ? bizNoText(r[map['사업자번호']]) : '',
+    taxInvoice: map['세금계산서'] !== undefined ? taxFlag(r[map['세금계산서']]) : false
   };
 }
 

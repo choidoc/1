@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.22';
+  var VERSION = '1.4.23';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -51,7 +51,7 @@
     checks: [],
     collections: [],
     outbox: [],
-    meta: { url: '', lastSync: '', sort: 'route', sample: false },
+    meta: { url: '', lastSync: '', sort: 'route', sample: false, infoPending: {} },
     tab: 'list',
     filter: 'all',
     q: '',
@@ -71,7 +71,16 @@
     delRef: null,          // 삭제 확인 중인 체크 기록
     ckMap: {},             // 화면에 그린 체크 기록 참조 (키 → 기록)
     ckSeq: 0,
-    unpaid: null          // 📅 날짜별 거래 내역 시트 {code, range, kind, tx}
+    unpaid: null,         // 📅 날짜별 거래 내역 시트 {code, range, kind, tx}
+    insp: {},             // 📋 거래처코드 → 최근 안전점검일 (YYYY-MM-DD)
+    inspCount: {},        // 📋 거래처코드 → 점검 횟수
+    inspAt: 0,            // 점검 요약을 받아 온 시각 (ms)
+    sug: null,            // 서버(visitSuggest)가 고른 추천
+    sugCounts: {},
+    sugAt: 0,
+    sugServer: false,
+    sugOpen: false,       // 방문 탭 추천 ‘더 보기’ 펼침
+    infoCode: null        // 🧾 사업자번호 시트에서 고치는 거래처
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -86,6 +95,10 @@
       state.collections = d.collections || [];
       state.outbox = d.outbox || [];
       state.meta = Object.assign(state.meta, d.meta || {});
+      if (!state.meta.infoPending) state.meta.infoPending = {};
+      state.insp = (d.meta && d.meta.insp) || {};
+      state.inspCount = (d.meta && d.meta.inspCount) || {};
+      state.inspAt = (d.meta && d.meta.inspAt) || 0;
       return true;
     } catch (e) { return false; }
   }
@@ -103,7 +116,7 @@
         }),
         collections: state.collections.slice(0, 400),
         outbox: state.outbox,
-        meta: state.meta
+        meta: Object.assign({}, state.meta, { insp: state.insp, inspCount: state.inspCount, inspAt: state.inspAt })
       }));
     } catch (e) {
       toast('저장 공간이 부족합니다', 'err');
@@ -231,6 +244,34 @@
     if (!s) return '';
     var cls = SUP_CLASS[s];
     return '<span class="badge sup' + (cls ? ' ' + cls : '') + '">' + esc(s) + '</span>';
+  }
+
+  /* 🧾 전자세금계산서 발행 대상 배지 */
+  function taxBadge(c) {
+    if (!c || !c.taxInvoice) return '';
+    return '<span class="badge tax">🧾 세금계산서</span>';
+  }
+
+  /* 📋 안전점검 — 마지막 점검일(없으면 '')과 횟수 */
+  function inspOf(c) {
+    var code = String((c && c.code) != null ? c.code : '');
+    return {
+      date: state.insp[code] || '',
+      count: Number(state.inspCount[code] || 0)
+    };
+  }
+
+  function inspBadge(c) {
+    var i = inspOf(c);
+    if (!i.date) return '';
+    return '<span class="badge insp">📋 ' + esc(fmtDateShort(i.date)) + ' 점검</span>';
+  }
+
+  function bizNoText(v) {
+    var s = String(v == null ? '' : v).trim();
+    var d = s.replace(/[^0-9]/g, '');
+    if (d.length === 10) return d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5);
+    return s;
   }
 
   /* 거래중지 거래처는 목록·검색·음성 매칭·통계 어디에도 띄우지 않습니다 (시트에 기록만 남김) */
@@ -373,6 +414,7 @@
   var SORTS = [
     { key: 'route', label: '매달 먼저', short: '매달 먼저' },
     { key: 'due', label: '경과일 순', short: '경과일 순' },
+    { key: 'unpaid', label: '미수 큰 순', short: '미수 큰 순' },
     { key: 'name', label: '이름 순', short: '이름 순' }
   ];
 
@@ -415,7 +457,11 @@
     } else if (state.sort === 'name') {
       arr.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ko'); });
     } else if (state.sort === 'unpaid') {
-      arr.sort(function (a, b) { return Number(b.unpaid || 0) - Number(a.unpaid || 0); });
+      arr.sort(function (a, b) {
+        var ua = Number(a.unpaid || 0), ub = Number(b.unpaid || 0);
+        if (ub !== ua) return ub - ua;
+        return String(a.name).localeCompare(String(b.name), 'ko');
+      });
     }
     return arr;
   }
@@ -475,6 +521,8 @@
         '<div class="badges">' +
           supBadge(c) +
           '<span class="badge ' + kindCls + '">' + (c.kind === '매달' ? '매달' : '일반') + '</span>' +
+          taxBadge(c) +
+          inspBadge(c) +
           (stopped ? '<span class="badge stopped">중지</span>' : '') +
         '</div>' +
         '<span class="due ' + due.cls + '">' + due.text + '</span>' +
@@ -511,6 +559,31 @@
     var label = state.q ? '검색 결과' : (state.filter === 'all' ? '거래처' : (SUPPLIERS.indexOf(state.filter) >= 0 ? state.filter + ' ' : ''));
     $('#listCount').innerHTML = label + ' <b>' + all.length + '</b>곳' + ' · ' + sortLabel(state.sort, 'short');
     $('#sortBtn').textContent = sortLabel(state.sort, 'label');
+    renderSumBar(all);
+  }
+
+  /* 💰 미수금 필터일 때 — 몇 곳인지 · 모두 합치면 얼마인지 · 가장 큰 곳 */
+  function renderSumBar(list) {
+    var bar = $('#sumBar');
+    if (!bar) return;
+    var show = state.filter === 'unpaid' && !state.q;
+    bar.classList.toggle('hidden', !show);
+    if (!show) { bar.innerHTML = ''; return; }
+    var total = 0, top = null;
+    list.forEach(function (c) {
+      var u = Number(c.unpaid || 0);
+      if (u > 0) { total += u; if (!top || u > Number(top.unpaid || 0)) top = c; }
+    });
+    bar.innerHTML =
+      '<div class="sum-row">' +
+        '<span class="sum-k">미수 있는 거래처</span>' +
+        '<b class="sum-v">' + list.length + '곳</b>' +
+      '</div>' +
+      '<div class="sum-row">' +
+        '<span class="sum-k">미수금 합계</span>' +
+        '<b class="sum-v money">' + fmtNum(total) + '원</b>' +
+      '</div>' +
+      (top ? '<div class="sum-top">가장 큰 곳 <b>' + esc(top.name) + '</b> ' + fmtNum(top.unpaid) + '원</div>' : '');
   }
 
   function emptyHTML() {
@@ -1453,6 +1526,8 @@
     html += '<div class="detail-badges">' +
       supBadge(c) +
       '<span class="badge ' + (c.kind === '매달' ? 'monthly' : 'general') + '">' + (c.kind === '매달' ? '매달 거래처' : '일반 거래처') + '</span>' +
+      taxBadge(c) +
+      inspBadge(c) +
       '<span class="due ' + due.cls + '">' + due.text + '</span>' +
       (stopped ? '<span class="badge stopped">거래중지</span>' : '') +
       (c.phone ? '' : '<span class="badge general">연락처 없음</span>') +
@@ -1551,6 +1626,17 @@
 
     // 정보
     html += '<div class="block"><div class="block-title">거래처 정보</div><div class="info-list">';
+    html += '<div class="row row-btn" id="detailInfo" role="button" tabindex="0">' +
+      '<span class="k">사업자번호</span>' +
+      '<span class="v">' + (c.bizNo ? esc(bizNoText(c.bizNo)) : '<span class="muted">없음</span>') +
+      (c.taxInvoice ? ' <span class="tax-inline">🧾 발행 대상</span>' : '') +
+      ' <b class="m-go">수정 ›</b></span></div>';
+    var ins = inspOf(c);
+    html += '<div class="row"><span class="k">안전점검</span><span class="v">' +
+      (ins.date
+        ? '<b>' + esc(fmtDateKo(ins.date)) + '</b> 완료' + (ins.count > 1 ? ' · 시트에 ' + ins.count + '건' : '')
+        : '<span class="muted">시트에 점검 기록 없음</span>') +
+      '</span></div>';
     if (c.phone) html += row('연락처', c.phone);
     if (c.contactNote) html += row('용도 · 담당', c.contactNote);
     if (c.rawName) html += row('장부 원문', c.rawName);
@@ -1584,6 +1670,8 @@
     if (dub) dub.onclick = function () { openUnpaid(c.code); };
     var dmore = $('#detailTxMore');
     if (dmore) dmore.onclick = function () { openUnpaid(c.code); };
+    var dinfo = $('#detailInfo');
+    if (dinfo) dinfo.onclick = function () { openInfo(c.code); };
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     var dinv = $('#detailInvoice');
     if (dinv) dinv.onclick = function () {
@@ -1623,6 +1711,310 @@
       '<div class="k">미수금 <b class="m-go" aria-hidden="true">내역 ›</b></div>' +
       '<div class="v' + (n > 0 ? ' red' : '') + '">' + fmtMoney(c.unpaid) +
       '<small>' + fmtNum(c.unpaid) + '원</small></div></button>';
+  }
+
+  /* ── 🧾 사업자번호 · 세금계산서 발행 대상 ──────────────────── */
+
+  function openInfo(code) {
+    var c = findCustomer(code);
+    if (!c) return;
+    state.infoCode = String(code);
+    $('#infoSub').textContent = c.name + (c.address ? ' · ' + c.address : '');
+    $('#infoBizNo').value = c.bizNo ? bizNoText(c.bizNo) : '';
+    $('#infoTax').checked = !!c.taxInvoice;
+    $('#infoBizHint').textContent = c.bizNo
+      ? '장부(시트)에 저장된 번호입니다'
+      : '번호를 넣으면 말일 전자세금계산서 발행 때 바로 찾을 수 있습니다';
+    openSheet('#infoSheet');
+  }
+
+  function saveInfo() {
+    var code = state.infoCode;
+    var c = code ? findCustomer(code) : null;
+    if (!c) return;
+    var bizNo = bizNoText($('#infoBizNo').value);
+    var tax = !!$('#infoTax').checked;
+    var d = digits(bizNo);
+    if (d && d.length !== 10) return toast('사업자번호는 숫자 10자리입니다', 'warn');
+    closeSheet('#infoSheet');
+    saveCustomerInfo(code, bizNo, tax);
+  }
+
+  /* 폰에 먼저 넣고 시트(Apps Script 1.3.5)에도 보냅니다. 시트가 아직 구버전이면
+     meta.infoPending 에 남겨 두었다가 다음 동기화 때 다시 보냅니다. */
+  function saveCustomerInfo(code, bizNo, tax) {
+    var c = findCustomer(code);
+    if (!c) return;
+    var payload = { action: 'saveCustomerInfo', code: String(code), bizNo: bizNo, taxInvoice: tax ? 'Y' : '' };
+    c.bizNo = bizNo;
+    c.taxInvoice = !!tax;
+    save();
+    renderList();
+    if (state.detailCode && String(state.detailCode) === String(code) && $('#detailSheet').classList.contains('open')) {
+      renderDetail(c, null);
+    }
+    if (!state.meta.url) {
+      state.meta.infoPending[code] = payload; save();
+      toast('폰에 저장했습니다 · 시트에 연결하면 함께 저장됩니다', 'warn');
+      return;
+    }
+    apiPost(payload).then(function (r) {
+      if (r && r.ok) {
+        delete state.meta.infoPending[code]; save();
+        if (r.customer) {
+          var i = state.customers.findIndex(function (x) { return String(x.code) === String(code); });
+          if (i >= 0) { state.customers[i] = r.customer; save(); }
+        }
+        toast('시트에 저장했습니다', 'ok');
+        renderList();
+      } else if (r && /알 수 없는 요청/.test(String(r.error || ''))) {
+        state.meta.infoPending[code] = payload; save();
+        toast('폰에 저장했습니다 · 시트 저장은 Code.gs 1.3.5를 다시 배포한 뒤에 됩니다', 'warn');
+      } else {
+        state.meta.infoPending[code] = payload; save();
+        toast('시트에 못 올렸습니다 · ' + ((r && r.error) || '연결을 확인해 주세요'), 'warn');
+      }
+    }).catch(function () {
+      state.meta.infoPending[code] = payload; save();
+      toast('폰에 저장했습니다 · 연결되면 시트로 올립니다', 'warn');
+    });
+  }
+
+  /* 동기화 때 아직 시트로 못 보낸 사업자번호를 다시 올립니다 */
+  function flushInfoPending() {
+    var pend = state.meta.infoPending || {};
+    var codes = Object.keys(pend);
+    if (!codes.length || !state.meta.url) return Promise.resolve();
+    var chain = Promise.resolve();
+    var moved = 0;
+    codes.forEach(function (code) {
+      chain = chain.then(function () {
+        return apiPost(pend[code]).then(function (r) {
+          if (r && r.ok) { delete state.meta.infoPending[code]; moved++; }
+        }).catch(function () {});
+      });
+    });
+    return chain.then(function () {
+      if (moved) { save(); toast('사업자번호 ' + moved + '건을 시트에 올렸습니다', 'ok'); }
+    });
+  }
+
+  /* ── 📋 안전점검 완료 여부 (시트 안전점검표 탭) ────────────────── */
+
+  function readInspCache() {
+    try {
+      var raw = localStorage.getItem('swgas.insp.v1');
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function loadInspections(force) {
+    var cached = readInspCache();
+    if (!state.meta.url) {
+      if (cached && cached.rows) applyInspRows(cached.rows, cached.at, true);
+      return Promise.resolve();
+    }
+    if (!force && state.inspAt && (Date.now() - state.inspAt) < 6 * 3600 * 1000 && Object.keys(state.insp).length) {
+      return Promise.resolve();
+    }
+    return apiGet('action=inspectionSummary').then(function (d) {
+      if (d && d.ok && d.rows) { applyInspRows(d.rows, Date.now()); return; }
+      if (d && /알 수 없는 요청/.test(String(d.error || ''))) {
+        /* 아직 Code.gs 1.3.3·3·4 — 예전 점검 목록으로 대신합니다 (서명 이미지가 함께 오므로 건수를 작게) */
+        return apiGet('action=getInspections&limit=200').then(function (d2) {
+          if (d2 && d2.ok && d2.rows) applyInspRows(d2.rows, Date.now());
+        });
+      }
+    }).catch(function () {
+      if (cached && cached.rows) applyInspRows(cached.rows, cached.at, true);
+    });
+  }
+
+  function applyInspRows(rows, at, quiet) {
+    var map = {}, count = {};
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      var code = String(r.code != null ? r.code : '').trim();
+      if (!code && r.name) {
+        var n = norm(r.name);
+        for (var i = 0; i < state.customers.length; i++) {
+          if (norm(state.customers[i].name) === n) { code = String(state.customers[i].code); break; }
+        }
+      }
+      if (!code) return;
+      var date = isoFromAny(r.date || r.inspectDate || (r.savedAt ? String(r.savedAt).slice(0, 10) : ''));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      count[code] = (count[code] || 0) + 1;
+      if (!map[code] || map[code] < date) map[code] = date;
+    });
+    state.insp = map;
+    state.inspCount = count;
+    state.inspAt = at || Date.now();
+    try { localStorage.setItem('swgas.insp.v1', JSON.stringify({ at: state.inspAt, rows: rows })); } catch (e) {}
+    save();
+    if (!quiet) {
+      renderList();
+      if (state.detailCode && $('#detailSheet').classList.contains('open')) {
+        var c = findCustomer(state.detailCode);
+        if (c) renderDetail(c, null);
+      }
+    }
+  }
+
+  /* ── 🗓️ 오늘 들를 만한 곳 (잔량 부족 · 작년 이맘때) ─────────── */
+
+  var LOW_LEVEL = 25;      // 이 이하로 남았으면 들를 때
+  var RECENT_DAYS = 21;    // 작년 이맘때 곳은 이 안에 다녀왔으면 뺀다
+  var LOW_RECENT_DAYS = 7; // 잔량 부족은 이 안에 다녀왔을 때만 뺀다
+
+  function addDaysISO(iso, days) {
+    var d = parseDate(iso);
+    if (!d) return iso;
+    d.setDate(d.getDate() + days);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function suggestList() {
+    var today = todayISO();
+    var lyFrom = addDaysISO(today, -372);
+    var lyTo = addDaysISO(today, -358);
+    var by = {}, order = [];
+
+    /* ① 작년 이맘때(±7일) 방문한 곳 */
+    state.checks.forEach(function (x) {
+      var code = String(x.code || '');
+      if (!code) return;
+      var d = isoFromAny(x.date);
+      if (!d || d < lyFrom || d > lyTo) return;
+      if (!by[code]) { by[code] = { code: code, lastYear: d, low: false }; order.push(code); }
+      else if (d > by[code].lastYear) by[code].lastYear = d;
+    });
+
+    /* ② 잔량이 LOW_LEVEL% 이하로 남은 곳 */
+    state.customers.forEach(function (c) {
+      if (isStopped(c)) return;
+      var lv = c.level;
+      if (lv === '' || lv == null || !(Number(lv) <= LOW_LEVEL)) return;
+      var code = String(c.code);
+      if (!by[code]) { by[code] = { code: code, low: true, level: Number(lv) }; order.push(code); }
+      else { by[code].low = true; by[code].level = Number(lv); }
+    });
+
+    var items = [];
+    order.forEach(function (code) {
+      var c = findCustomer(code);
+      if (!c || isStopped(c)) return;
+      var dv = dueInfo(c);
+      if (dv.days !== null && dv.days < (it.low ? LOW_RECENT_DAYS : RECENT_DAYS)) return;   // 최근에 다녀온 곳은 뺀다
+      var it = by[code];
+      items.push({
+        code: code, name: c.name, kind: c.kind,
+        lastYear: it.lastYear || '', low: !!it.low, level: it.level,
+        days: dv.days, lastCheck: dv.date
+      });
+    });
+    items.sort(function (a, b) {
+      if (a.low !== b.low) return a.low ? -1 : 1;
+      if (a.low && b.low && a.level !== b.level) return a.level - b.level;
+      var da = a.days == null ? 100000 : a.days, db = b.days == null ? 100000 : b.days;
+      return db - da;
+    });
+    return items;
+  }
+
+  /* 서버(Code.gs visitSuggest)가 고른 추천 — 매출만 있던 작년 거래처까지 봅니다.
+     시트가 아직 1.3.3·4면 이 폰의 체크 기록만으로(위 suggestList) 보여 줍니다. */
+  function readSugCache() {
+    try { return JSON.parse(localStorage.getItem('swgas.sug.v1') || 'null'); } catch (e) { return null; }
+  }
+
+  function loadSuggest(force) {
+    if (!state.meta.url) { state.sugServer = false; state.sug = null; return Promise.resolve(); }
+    var cached = readSugCache();
+    if (!force && cached && cached.at && cached.today === todayISO() && (Date.now() - cached.at) < 2 * 3600 * 1000) {
+      state.sug = cached.items || [];
+      state.sugCounts = cached.counts || {};
+      state.sugAt = cached.at;
+      state.sugServer = true;
+      renderSuggest();
+      return Promise.resolve();
+    }
+    return apiGet('action=visitSuggest').then(function (d) {
+      if (d && d.ok && d.items) {
+        state.sug = d.items;
+        state.sugCounts = d.counts || {};
+        state.sugAt = Date.now();
+        state.sugServer = true;
+        try {
+          localStorage.setItem('swgas.sug.v1', JSON.stringify({ at: state.sugAt, today: todayISO(), items: d.items, counts: d.counts || {} }));
+        } catch (e) {}
+      } else {
+        state.sugServer = false;
+        state.sug = null;
+      }
+      renderSuggest();
+    }).catch(function () {
+      state.sugServer = false;
+      state.sug = null;
+      renderSuggest();
+    });
+  }
+
+  function renderSuggest() {
+    var box = $('#visitSuggest');
+    if (!box) return;
+    var items, counts;
+    if (state.sugServer && state.sug) {
+      items = state.sug.map(function (x) {
+        return { code: String(x.c), name: x.n, kind: x.k, low: x.lv !== '' && x.lv != null, level: x.lv,
+                 lastYear: x.ly || '', days: x.d, lastCheck: x.lc || '' };
+      });
+      counts = state.sugCounts || {};
+    } else {
+      items = suggestList();
+      counts = {
+        low: items.filter(function (i) { return i.low; }).length,
+        lastYear: items.filter(function (i) { return i.lastYear; }).length
+      };
+    }
+    if (!items.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+
+    var sub = [];
+    if (counts.low) sub.push('잔량 ' + LOW_LEVEL + '% 이하 ' + counts.low + '곳');
+    if (counts.lastYear) sub.push('작년 이맘때 다녀온 ' + counts.lastYear + '곳');
+    if (!sub.length) sub.push('오늘 둘러볼 만한 곳');
+
+    var show = state.sugOpen ? items : items.slice(0, 6);
+    var html = '<div class="suggest-head">' +
+      '<div class="suggest-title">🗓️ 오늘 들를 만한 곳</div>' +
+      '<div class="suggest-sub">' + esc(sub.join(' · ')) + '</div>' +
+      '</div><div class="suggest-list">';
+    show.forEach(function (i) {
+      var why = [];
+      if (i.low) why.push('<b class="w-low">잔량 ' + i.level + '%</b>');
+      if (i.days !== null && i.days !== undefined) why.push(i.days + '일 전 방문');
+      else if (!i.lastCheck) why.push('방문 기록 없음');
+      if (i.lastYear) why.push('작년 ' + esc(fmtDateShort(i.lastYear)));
+      html += '<button class="sug-item" type="button" data-code="' + esc(i.code) + '">' +
+        '<span class="sug-ico">' + (i.low ? '🛢️' : '🗓️') + '</span>' +
+        '<span class="sug-body">' +
+          '<span class="sug-name">' + esc(i.name) +
+            (i.kind ? '<span class="badge ' + (i.kind === '매달' ? 'monthly' : 'general') + '">' + esc(i.kind) + '</span>' : '') +
+          '</span>' +
+          '<span class="sug-why">' + why.join(' · ') + '</span>' +
+        '</span>' +
+        '<span class="sug-go">›</span></button>';
+    });
+    html += '</div>';
+    if (items.length > 6) {
+      html += '<button class="suggest-more" type="button" data-sug="more">' +
+        (state.sugOpen ? '접기' : '더 보기 (' + (items.length - 6) + '곳)') + '</button>';
+    }
+    if (state.meta.url && !state.sugServer) {
+      html += '<div class="suggest-note">이 폰의 방문 기록만으로 골랐습니다 · 시트 앱(Code.gs 1.3.5)을 다시 배포하면 매출 이력까지 봅니다</div>';
+    }
+    box.innerHTML = html;
   }
 
   /* ── 📅 미수·거래 내역 (작년까지 날짜별) ─────────────────────── */
@@ -1986,6 +2378,8 @@
       sub += ' · 계량기 ' + withMeter + '곳';
     }
     $('#visitSub').textContent = sub;
+    renderSuggest();
+    loadSuggest(false);
 
     if (!items.length) {
       box.innerHTML = '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></div>' +
@@ -2195,7 +2589,8 @@
       renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
       setSync('on');
       if (!opts.silent) toast('시트와 동기화했습니다 · 거래처 ' + state.customers.length + '곳', 'ok');
-      return flushOutbox();
+      loadInspections(false);
+      return flushOutbox().then(flushInfoPending);
     }).catch(function (e) {
       setSync('error');
       if (!opts.silent) toast('동기화 실패: ' + (e.message || '연결을 확인해 주세요'), 'err');
@@ -2272,7 +2667,10 @@
       contactNote: c.contactNote || c['연락처표시'] || '',
       rawName: c.rawName || c['연락처 원본명'] || '',
       kind: c.kind || c['구분'] || '',
-      level: pick(c.level, c['최근잔량'])
+      level: pick(c.level, c['최근잔량']),
+      supplier: c.supplier || c['공급처'] || '',
+      bizNo: c.bizNo || c['사업자번호'] || '',
+      taxInvoice: !!(c.taxInvoice || String(c['세금계산서'] || '').trim().toUpperCase() === 'Y')
     };
   }
 
@@ -2712,6 +3110,13 @@
     $('#visitNext').addEventListener('click', function () { shiftVisitDate(1); });
     $('#visitToday').addEventListener('click', function () { setVisitDate(todayISO()); });
     $('#visitDate').addEventListener('change', function () { setVisitDate(this.value || todayISO()); });
+    /* 🗓️ 오늘 들를 만한 곳 — 누르면 그 거래처 상세로 */
+    $('#visitSuggest').addEventListener('click', function (e) {
+      var more = e.target.closest('[data-sug]');
+      if (more) { state.sugOpen = !state.sugOpen; renderSuggest(); return; }
+      var item = e.target.closest('.sug-item');
+      if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
+    });
     $('#visitList').addEventListener('click', function (e) {
       if (e.target.closest('[data-ck-edit],[data-ck-del]')) return;
       var item = e.target.closest('.log-item');
@@ -2724,6 +3129,13 @@
       var item = e.target.closest('.log-item');
       if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
     });
+
+    // 🧾 사업자번호 · 세금계산서
+    $('#infoClose').addEventListener('click', function () { closeSheet('#infoSheet'); });
+    $('#infoCancel').addEventListener('click', function () { closeSheet('#infoSheet'); });
+    $('#infoSave').addEventListener('click', saveInfo);
+    $('#infoBizNo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveInfo(); } });
+    $('#infoBizNo').addEventListener('blur', function () { this.value = bizNoText(this.value); });
 
     // 설정
     $('#btnSaveUrl').addEventListener('click', function () {
@@ -2854,6 +3266,7 @@
     renderLog();
     renderVisit();
     renderSettings();
+    loadInspections(false);
 
     if (!had) {
       // 첫 실행: 시트 주소가 저장돼 있지 않으면 안내형 빈 화면

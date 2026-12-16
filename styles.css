@@ -1647,3 +1647,87 @@ button {
 
 #editLevelPills { grid-template-columns: repeat(6, 1fr); gap: 5px; }
 #editLevelPills .pill { font-size: 13px; }
+
+/* ---------------- 💰 미수금 필터 요약 ---------------- */
+
+.badge.tax { background: #e8e3fb; color: #4c2fbf; }
+.badge.insp { background: var(--ok-soft); color: var(--ok); }
+
+.sum-bar {
+  margin: 2px 12px 10px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid #f1d6dd;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+}
+.sum-bar.hidden { display: none; }
+.sum-row { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 0; }
+.sum-k { font-size: 12.5px; font-weight: 700; color: var(--text-3); }
+.sum-v { font-size: 16px; font-weight: 800; color: var(--text); letter-spacing: -.02em; }
+.sum-v.money { color: var(--danger); font-variant-numeric: tabular-nums; }
+.sum-top { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12.5px; color: var(--text-2); }
+.sum-top b { color: var(--text); font-weight: 800; }
+
+/* ---------------- 🧾 사업자번호 칸 ---------------- */
+
+.info-list .row.row-btn {
+  cursor: pointer;
+  align-items: center;
+  -webkit-tap-highlight-color: transparent;
+}
+.info-list .row.row-btn:active { background: var(--brand-soft); }
+.info-list .row.row-btn .m-go { margin-left: auto; font-size: 11.5px; color: var(--brand); font-weight: 800; }
+.tax-inline { font-size: 11.5px; font-weight: 800; color: #4c2fbf; }
+
+/* ---------------- 🗓️ 방문 탭 추천 ---------------- */
+
+.suggest {
+  margin: 0 12px 12px;
+  background: var(--surface);
+  border: 1px solid #e2e8f5;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  padding: 14px 14px 10px;
+}
+.suggest[hidden] { display: none; }
+.suggest-head { margin-bottom: 8px; }
+.suggest-title { font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+.suggest-sub { margin-top: 2px; font-size: 12px; font-weight: 700; color: var(--text-3); }
+.suggest-list { display: flex; flex-direction: column; gap: 2px; }
+.sug-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sug-item:active { background: var(--brand-soft); border-radius: 10px; }
+.sug-ico { flex: none; font-size: 17px; line-height: 1; }
+.sug-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.sug-name { font-size: 14.5px; font-weight: 800; color: var(--text); letter-spacing: -.02em; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sug-why { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.sug-why .w-low { color: var(--danger); font-weight: 800; }
+.sug-go { flex: none; color: var(--text-3); font-weight: 800; font-size: 16px; }
+.suggest-more {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.suggest-note { margin-top: 6px; font-size: 11.5px; color: var(--warn); font-weight: 700; line-height: 1.4; }
