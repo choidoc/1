@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10243a">
+  <meta name="description" content="서원가스 거래처 관리, 현장 검침, 용기 체크, 수금과 LPG 환산을 지원하는 오프라인 업무 앱">
+  <title>서원가스 PRO 테스트앱</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-frame">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <img src="icon-192.png" alt="서원가스 앱 아이콘" class="brand-icon">
+        <div>
+          <div class="brand-name">서원가스 <span>PRO</span></div>
+          <div class="brand-sub">현장체크 · 거래처 장부</div>
+        </div>
+      </div>
+      <div class="top-status">
+        <span class="status-dot"></span>
+        <span id="saveStatus">이 기기에 저장</span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="주 메뉴">
+        <button class="nav-item active" data-tab="home"><span class="nav-icon">⌂</span><span>홈 대시보드</span></button>
+        <button class="nav-item" data-tab="customers"><span class="nav-icon">▦</span><span>거래처 관리</span></button>
+        <button class="nav-item" data-tab="check"><span class="nav-icon">◉</span><span>현장 검침</span></button>
+        <button class="nav-item" data-tab="collections"><span class="nav-icon">₩</span><span>수금 관리</span></button>
+        <button class="nav-item" data-tab="reports"><span class="nav-icon">▥</span><span>현황·보고서</span></button>
+        <div class="sidebar-bottom">
+          <button class="nav-item" data-tab="settings"><span class="nav-icon">⚙</span><span>백업·설정</span></button>
+          <div class="sidebar-note">오프라인 우선 저장<br>백업 파일을 정기적으로 보관하세요.</div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <section id="tab-home" class="tab-panel active">
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow" id="todayLabel">오늘 현황</p>
+              <h1>사업 현황</h1>
+              <p class="subheading">오늘 확인할 거래처와 장부 상태를 한눈에 살펴보세요.</p>
+            </div>
+            <button class="primary-btn" data-go="check">＋ 현장 체크 시작</button>
+          </div>
+          <div class="notice-line"><span class="notice-icon">i</span><span>현재 버전은 휴대전화·컴퓨터 내부에 저장되는 시험판입니다. 기존 Google 시트와 자동 동기화하지 않습니다.</span></div>
+          <div class="metric-grid">
+            <article class="metric-card"><div class="metric-label">전체 거래처</div><div class="metric-value" id="metricCustomers">0<span>곳</span></div><div class="metric-foot">등록된 거래처</div></article>
+            <article class="metric-card"><div class="metric-label">미수금 합계</div><div class="metric-value" id="metricUnpaid">0<span>원</span></div><div class="metric-foot" id="metricUnpaidFoot">미수 거래처 0곳</div></article>
+            <article class="metric-card"><div class="metric-label">방문 확인 필요</div><div class="metric-value" id="metricDue">0<span>곳</span></div><div class="metric-foot">마지막 체크 30일 초과</div></article>
+            <article class="metric-card"><div class="metric-label">잔량 부족</div><div class="metric-value" id="metricLow">0<span>곳</span></div><div class="metric-foot">잔량 25% 이하</div></article>
+          </div>
+          <div class="content-grid home-grid">
+            <section class="panel">
+              <div class="panel-heading"><div><h2>오늘 확인할 거래처</h2><p>잔량 부족 또는 방문이 오래된 곳</p></div><button class="text-btn" data-go="customers">전체 보기 →</button></div>
+              <div id="todayList" class="stack-list"><div class="empty-state">거래처가 등록되면 방문할 곳을 추천합니다.</div></div>
+            </section>
+            <section class="panel quick-panel">
+              <div class="panel-heading"><div><h2>빠른 업무</h2><p>현장에서 자주 쓰는 기능</p></div></div>
+              <button class="quick-action" data-go="check"><span class="quick-icon blue">◉</span><span><b>계량기 검침·용기 체크</b><small>직전 지침과 비교하고 사용량 계산</small></span><span class="arrow">›</span></button>
+              <button class="quick-action" data-go="collections"><span class="quick-icon green">₩</span><span><b>수금 기록</b><small>현금·이체·카드 수금 등록</small></span><span class="arrow">›</span></button>
+              <button class="quick-action" data-go="customers"><span class="quick-icon amber">＋</span><span><b>거래처 추가·검색</b><small>전화번호와 주소로 빠르게 찾기</small></span><span class="arrow">›</span></button>
+            </section>
+          </div>
+          <section class="panel recent-panel">
+            <div class="panel-heading"><div><h2>최근 현장 기록</h2><p>이 기기에 저장된 최근 검침 기록</p></div><button class="text-btn" data-go="reports">기록 전체 보기 →</button></div>
+            <div id="recentChecks" class="table-wrap"><div class="empty-state">아직 기록이 없습니다.</div></div>
+          </section>
+        </section>
+
+        <section id="tab-customers" class="tab-panel">
+          <div class="page-heading">
+            <div><p class="eyebrow">CUSTOMERS</p><h1>거래처 관리</h1><p class="subheading">거래처별 검침, 잔량, 미수금과 방문 이력을 관리합니다.</p></div>
+            <button class="primary-btn" id="addCustomerBtn">＋ 거래처 추가</button>
+          </div>
+          <div class="toolbar panel">
+            <label class="search-box"><span>⌕</span><input id="customerSearch" type="search" placeholder="상호·코드·전화번호·주소 검색"></label>
+            <select id="customerFilter" aria-label="거래처 필터"><option value="all">전체 거래처</option><option value="monthly">매달 검침</option><option value="general">일반 거래처</option><option value="unpaid">미수금 있음</option><option value="low">잔량 25% 이하</option><option value="due">방문 필요</option></select>
+            <select id="supplierFilter" aria-label="공급처 필터"><option value="all">모든 공급처</option><option>동원</option><option>횡성</option><option>성우</option></select>
+          </div>
+          <div class="list-summary"><span id="customerCount">0곳</span><span id="customerSortHint">이름순</span></div>
+          <div id="customerGrid" class="customer-grid"><div class="empty-state">아직 거래처가 없습니다. 오른쪽 위에서 첫 거래처를 등록하세요.</div></div>
+        </section>
+
+        <section id="tab-check" class="tab-panel">
+          <div class="page-heading"><div><p class="eyebrow">FIELD CHECK</p><h1>현장 검침</h1><p class="subheading">계량기와 용기 상태를 기록하고 사용량을 자동 계산합니다.</p></div></div>
+          <div class="form-layout">
+            <form id="checkForm" class="panel form-panel">
+              <div class="form-section-title"><span class="step-number">1</span><div><h2>거래처와 검침 정보</h2><p>거래처를 선택하고 현재 계량기 지침을 입력하세요.</p></div></div>
+              <div class="field-grid">
+                <label class="field wide"><span>거래처 *</span><select id="checkCustomer" required><option value="">거래처 선택</option></select></label>
+                <label class="field"><span>검침일 *</span><input id="checkDate" type="date" required></label>
+                <label class="field"><span>현재 계량기 지침 *</span><input id="currentMeter" type="number" min="0" step="0.001" inputmode="decimal" placeholder="예: 7035" required></label>
+              </div>
+              <div class="reading-hint" id="readingHint">거래처를 선택하면 직전 지침이 표시됩니다.</div>
+              <label class="meter-reset-row"><input id="meterReset" type="checkbox"><span><b>계량기 교체 또는 지침 초기화</b><small>새 계량기의 첫 지침으로 저장하며, 이번 사용량은 계산하지 않습니다.</small></span></label>
+              <div class="calculation-card" id="usagePreview"><div class="calc-placeholder">계량기 숫자를 입력하면 사용량이 자동 계산됩니다.</div></div>
+
+              <div class="form-section-title divider-top"><span class="step-number">2</span><div><h2>용기·잔량 상태</h2><p>사용 중인 용기와 교체용 용기 수량을 기록합니다.</p></div></div>
+              <div class="vessel-grid">
+                <div class="vessel-side"><div class="vessel-title">왼쪽 용기</div><div class="segmented" data-vessel-side="left"><button type="button" class="selected" data-state="사용중">사용중</button><button type="button" data-state="사용전">사용전</button><button type="button" data-state="없음">없음</button></div><label class="field compact"><span>개수</span><input id="leftCount" type="number" min="0" max="20" value="1"></label></div>
+                <div class="vessel-side"><div class="vessel-title">오른쪽 용기</div><div class="segmented" data-vessel-side="right"><button type="button" class="selected" data-state="사용중">사용중</button><button type="button" data-state="사용전">사용전</button><button type="button" data-state="없음">없음</button></div><label class="field compact"><span>개수</span><input id="rightCount" type="number" min="0" max="20" value="1"></label></div>
+              </div>
+              <div class="field-grid lower-fields">
+                <label class="field"><span>용기 규격</span><select id="vesselSize"><option value="20">20kg</option><option value="30">30kg</option><option value="50">50kg</option><option value="100">100kg</option><option value="기타">기타</option></select></label>
+                <label class="field"><span>잔량</span><select id="checkLevel"><option value="">선택 안 함</option><option value="100">100%</option><option value="75">75%</option><option value="50">50%</option><option value="25">25%</option><option value="0">0% · 교체 필요</option></select></label>
+                <label class="field wide"><span>현장 메모</span><textarea id="checkMemo" rows="2" placeholder="예: 다음 방문 전 용기 2개 교체 요청"></textarea></label>
+              </div>
+              <div class="settlement-box" id="settlementBox">
+                <label class="toggle-row"><input id="monthlySettlement" type="checkbox"><span class="toggle-ui"></span><span><b>이번 달 월말 매출로 정산</b><small>매달 검침 거래처에서만 사용합니다. 저장 전에 금액을 확인하세요.</small></span></label>
+                <div id="settlementPreview" class="settlement-preview">월말 정산을 선택하면 사용량과 예상 금액이 표시됩니다.</div>
+              </div>
+              <div class="form-actions"><button type="reset" class="secondary-btn">초기화</button><button type="submit" class="primary-btn">검침 기록 저장</button></div>
+            </form>
+            <aside class="panel side-info">
+              <h3>검침 계산 기준</h3>
+              <div class="info-line"><span>일반 사용량</span><b>현재 지침 − 직전 지침</b></div>
+              <div class="info-line"><span>월말 사용량</span><b>현재 지침 − 직전 말일 지침</b></div>
+              <div class="formula-note"><b>kg 환산 계수</b><p>저압 <strong>0.4810</strong><br>준저압 <strong>0.3978</strong></p><small>kg 사용량 = m³ 사용량 ÷ 계수<br>kg 단가 = m³ 단가 × 계수</small></div>
+              <p class="muted-small">계량기가 직전 지침보다 작으면 저장을 막습니다. 계량기 교체나 지침 초기화가 있었다면 메모에 남기고 기존 기준값을 먼저 확인하세요.</p>
+            </aside>
+          </div>
+        </section>
+
+        <section id="tab-collections" class="tab-panel">
+          <div class="page-heading"><div><p class="eyebrow">COLLECTIONS</p><h1>수금 관리</h1><p class="subheading">수금일, 금액, 결제 방법을 거래처별로 기록합니다.</p></div></div>
+          <div class="content-grid collection-grid">
+            <form id="collectionForm" class="panel form-panel">
+              <div class="panel-heading"><div><h2>새 수금 기록</h2><p>저장하면 미수 잔액이 자동 반영됩니다.</p></div></div>
+              <label class="field"><span>거래처 *</span><select id="collectionCustomer" required><option value="">거래처 선택</option></select></label>
+              <div id="collectionBalance" class="balance-preview">거래처를 선택하세요.</div>
+              <div class="field-grid"><label class="field"><span>수금일 *</span><input id="collectionDate" type="date" required></label><label class="field"><span>수금 금액 *</span><input id="collectionAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="예: 150000" required></label></div>
+              <div class="amount-chips"><button type="button" data-amount="100000">10만</button><button type="button" data-amount="200000">20만</button><button type="button" data-amount="300000">30만</button><button type="button" data-amount="500000">50만</button><button type="button" id="fillBalance">미수 전액</button></div>
+              <label class="field"><span>수금 방법</span><select id="collectionMethod"><option>계좌이체</option><option>현금</option><option>카드</option><option>기타</option></select></label>
+              <label class="field"><span>비고</span><input id="collectionMemo" type="text" placeholder="예: 11월분 일부 입금"></label>
+              <div class="form-actions"><button type="reset" class="secondary-btn">초기화</button><button type="submit" class="primary-btn">수금 저장</button></div>
+            </form>
+            <section class="panel"><div class="panel-heading"><div><h2>최근 수금 내역</h2><p>이 기기에 저장된 수금 기록</p></div></div><div id="collectionHistory" class="stack-list"><div class="empty-state">수금 기록이 없습니다.</div></div></section>
+          </div>
+        </section>
+
+        <section id="tab-reports" class="tab-panel">
+          <div class="page-heading"><div><p class="eyebrow">REPORTS</p><h1>현황·보고서</h1><p class="subheading">거래처별 잔액과 기록을 확인하고 파일로 내보냅니다.</p></div><button class="secondary-btn" id="reportCsvBtn">CSV 내보내기</button></div>
+          <div class="metric-grid compact-metrics">
+            <article class="metric-card"><div class="metric-label">누적 매출</div><div class="metric-value" id="reportSales">0<span>원</span></div></article>
+            <article class="metric-card"><div class="metric-label">누적 수금</div><div class="metric-value" id="reportCollected">0<span>원</span></div></article>
+            <article class="metric-card"><div class="metric-label">현재 미수금</div><div class="metric-value" id="reportBalance">0<span>원</span></div></article>
+            <article class="metric-card"><div class="metric-label">이번 달 검침</div><div class="metric-value" id="reportChecks">0<span>건</span></div></article>
+          </div>
+          <section class="panel"><div class="panel-heading"><div><h2>미수금 상위 거래처</h2><p>잔액이 큰 거래처 순서</p></div></div><div id="unpaidRanking" class="table-wrap"><div class="empty-state">미수금 자료가 없습니다.</div></div></section>
+          <section class="panel"><div class="panel-heading"><div><h2>전체 현장 기록</h2><p>최근 검침 기록</p></div></div><div id="allChecks" class="table-wrap"><div class="empty-state">검침 기록이 없습니다.</div></div></section>
+        </section>
+
+        <section id="tab-settings" class="tab-panel">
+          <div class="page-heading"><div><p class="eyebrow">DATA & SETTINGS</p><h1>백업·설정</h1><p class="subheading">자료를 안전하게 보관하고 기존 앱의 백업을 가져옵니다.</p></div></div>
+          <div class="settings-grid">
+            <section class="panel setting-card"><div class="setting-icon blue">⇩</div><h2>전체 백업 저장</h2><p>이 앱에 저장된 거래처·검침·수금·정산 기록을 하나의 JSON 파일로 저장합니다.</p><button class="primary-btn" id="backupBtn">백업 파일 만들기</button></section>
+            <section class="panel setting-card"><div class="setting-icon green">⇧</div><h2>기존 앱 백업 가져오기</h2><p>서원가스 현장체크의 JSON 백업을 읽어 거래처와 현장 기록을 합칩니다. 기존 자료를 덮어쓰지 않습니다.</p><label class="secondary-btn file-button">백업 파일 선택<input id="importFile" type="file" accept=".json,.csv,application/json,text/csv"></label><div id="importStatus" class="muted-small" aria-live="polite"></div></section>
+            <section class="panel setting-card"><div class="setting-icon amber">▤</div><h2>자료 내보내기</h2><p>거래처·검침·수금·매출 전체를 하나의 CSV 파일로 저장합니다. 엑셀에서 기록유형별로 필터링할 수 있습니다.</p><button class="secondary-btn" id="csvExportBtn">전체 자료 CSV 내려받기</button></section>
+            <section class="panel setting-card"><div class="setting-icon purple">◈</div><h2>앱 저장 상태</h2><p id="storageInfo">저장소 상태를 확인하고 있습니다.</p><button class="secondary-btn" id="storageCheckBtn">저장 상태 확인</button></section>
+          </div>
+          <div class="panel security-panel"><div class="security-icon">!</div><div><h2>중요한 데이터 안내</h2><p>현재 시험판 자료는 이 브라우저가 설치된 기기에 저장됩니다. 휴대전화와 컴퓨터 사이에 자동 공유되지 않습니다. 기기 변경·앱 데이터 삭제 전에 반드시 백업 파일을 만들어 두세요.</p><p>기존 Google 시트 자동 연결은 보안 인증과 중복 방지 기능을 갖춘 서버로 바꾼 뒤 추가해야 안전합니다. 기존 앱과 이 시험판을 동시에 사용하더라도 각자 저장한 기록은 자동으로 합쳐지지 않습니다.</p></div></div>
+          <div class="version-line"><span>서원가스 현장체크 PRO</span><span>시험판 2.0.0</span></div>
+        </section>
+      </main>
+    </div>
+
+    <nav class="mobile-nav" aria-label="하단 메뉴">
+      <button class="active" data-tab="home"><span>⌂</span>홈</button>
+      <button data-tab="customers"><span>▦</span>거래처</button>
+      <button data-tab="check"><span>◉</span>검침</button>
+      <button data-tab="collections"><span>₩</span>수금</button>
+      <button data-tab="settings"><span>⚙</span>설정</button>
+    </nav>
+  </div>
+
+  <dialog id="customerDialog" class="app-dialog">
+    <form id="customerForm" method="dialog">
+      <div class="dialog-header"><div><p class="eyebrow">CUSTOMER PROFILE</p><h2 id="customerDialogTitle">거래처 추가</h2></div><button class="icon-btn" type="button" data-close="customerDialog" aria-label="닫기">×</button></div>
+      <div class="field-grid">
+        <label class="field"><span>거래처 코드</span><input id="custCode" type="text" placeholder="비워두면 자동 생성"></label>
+        <label class="field"><span>거래처명 *</span><input id="custName" type="text" required placeholder="상호 또는 고객명"></label>
+        <label class="field"><span>거래 구분</span><select id="custKind"><option value="일반">일반</option><option value="매달">매달 검침</option></select></label>
+        <label class="field"><span>공급처</span><select id="custSupplier"><option value="">미지정</option><option>동원</option><option>횡성</option><option>성우</option></select></label>
+        <label class="field"><span>전화번호</span><input id="custPhone" type="tel" inputmode="tel" placeholder="010-0000-0000"></label>
+        <label class="field"><span>압력 구분 *</span><select id="custPressure" required><option value="">압력 구분 선택</option><option value="저압">저압</option><option value="준저압">준저압</option></select></label>
+        <label class="field"><span>요금 단위</span><select id="custBillingUnit"><option value="m³">m³ 기준</option><option value="kg">kg 기준</option></select></label>
+        <label class="field"><span>단가 (원/<i id="unitLabel">m³</i>)</span><input id="custUnitPrice" type="number" min="0" step="1" inputmode="numeric" placeholder="예: 5180"></label>
+        <div id="unitPriceConversion" class="unit-conversion-hint wide">단가를 입력하면 반대 단위의 환산 단가를 표시합니다.</div>
+        <label class="field wide"><span>주소</span><input id="custAddress" type="text" placeholder="도로명 주소"></label>
+        <label class="field"><span>최근 계량기 지침</span><input id="custLastMeter" type="number" min="0" step="0.001"></label>
+        <label class="field"><span>직전 말일 검침</span><input id="custLastReading" type="number" min="0" step="0.001"></label>
+        <label class="field"><span>기초 미수금 (기존 장부 이관 잔액)</span><input id="custOpeningBalance" type="number" min="0" step="1" value="0"></label>
+        <label class="field"><span>잔량 (%)</span><select id="custLevel"><option value="">미확인</option><option>100</option><option>75</option><option>50</option><option>25</option><option>0</option></select></label>
+        <label class="field wide"><span>메모</span><textarea id="custNote" rows="2" placeholder="시설·탱크·방문 시 참고사항"></textarea></label>
+      </div>
+      <div class="dialog-actions"><button type="button" class="secondary-btn" data-close="customerDialog">취소</button><button type="submit" class="primary-btn">저장</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="detailDialog" class="app-dialog detail-dialog">
+    <div class="dialog-header"><div><p class="eyebrow">CUSTOMER DETAIL</p><h2 id="detailName">거래처 상세</h2><p id="detailMeta" class="subheading"></p></div><button class="icon-btn" type="button" data-close="detailDialog" aria-label="닫기">×</button></div>
+    <div id="detailContent"></div>
+    <div class="dialog-actions detail-actions"><button type="button" id="detailCheckBtn" class="primary-btn">현장 체크</button><button type="button" id="detailCollectBtn" class="secondary-btn">수금 기록</button><button type="button" id="detailEditBtn" class="secondary-btn">정보 수정</button></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
