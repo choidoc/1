@@ -32,9 +32,14 @@
  *   거래처사진    : 사진ID, 등록일시, 거래처코드, 거래처명, 메모, 파일명,
  *                  Drive파일ID, 크기KB, 상태  (1.3.6 — 사진은 드라이브 폴더에,
  *                  목록은 이 탭에. 첫 사진을 올릴 때 탭과 머리글을 만듭니다)
+ *   요청로그      : 요청ID, 시각, 액션, 응답JSON  (1.3.7 — 같은 요청ID가 다시 오면
+ *                  처음 응답을 그대로 돌려줘 중복 저장을 막습니다. reqStatus 로 확인)
+ *
+ * 1.3.7 변경 — 요청로그 탭·reqStatus(전송 확인)·fullBackup(시트 3탭 전체 백업)·
+ *              meterReset(계량기 교체: 지침을 새 기준으로 저장, 사용량·월말 정산 미계산)
  */
 
-var VERSION = '1.3.6';
+var VERSION = '1.3.7';
 
 /* 📷 거래처 사진을 모아 두는 구글 드라이브 폴더 (서원가스_거래처_사진) */
 var PHOTO_FOLDER_ID = '1FJw77h4tBVRHIHJeogUx_uXRJTycTunk';
@@ -45,6 +50,7 @@ var CONFIG = {
   transactions: '최근거래내역',
   inspections: '안전점검표',
   photos: '거래처사진',
+  requestLog: '요청로그',
   bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
   customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
   customerTx: 600          // 거래처 상세에 내려줄 거래 건수 (작년까지 날짜별 내역에 쓰려고 늘림)
@@ -80,6 +86,11 @@ function doGet(e) {
       out = photosList(p.code);
     } else if (action === 'photoImage') {
       out = photoImage(p.fileId);
+    } else if (action === 'reqStatus') {
+      var hit = p.reqId ? findRequestResult(String(p.reqId)) : null;
+      out = hit ? { ok: true, found: true, response: hit } : { ok: true, found: false };
+    } else if (action === 'fullBackup') {
+      out = fullBackup();
     } else {
       out = { ok: false, error: '알 수 없는 요청: ' + action };
     }
@@ -98,21 +109,28 @@ function doPost(e) {
     else if (e && e.parameter && e.parameter.payload) body = JSON.parse(e.parameter.payload);
 
     var action = body.action || 'createCheck';
+    var reqId = String(body.reqId || '').trim();
     lock.waitLock(20000);
     try {
-      if (action === 'createCheck') out = createCheck(body);
-      else if (action === 'updateCheck') out = updateCheck(body);
-      else if (action === 'deleteCheck') out = deleteCheck(body);
-      else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
-      else if (action === 'updateCollection') out = updateCollection(body);
-      else if (action === 'stopCustomer') out = stopCustomer(body);
-      else if (action === 'clearUnpaid') out = clearUnpaid(body);
-      else if (action === 'saveInspection') out = saveInspection(body);
-      else if (action === 'saveCustomerInfo') out = saveCustomerInfo(body);
-      else if (action === 'photoUpload') out = photoUpload(body);
-      else if (action === 'photoDelete') out = photoDelete(body);
-      else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
-      else out = { ok: false, error: '알 수 없는 요청: ' + action };
+      var saved = reqId ? findRequestResult(reqId) : null;
+      if (saved) {
+        out = saved;                       // 같은 요청ID가 다시 오면 처음 응답을 그대로 돌려준다
+      } else {
+        if (action === 'createCheck') out = createCheck(body);
+        else if (action === 'updateCheck') out = updateCheck(body);
+        else if (action === 'deleteCheck') out = deleteCheck(body);
+        else if (action === 'saveCollection' || action === 'savePayment') out = saveCollection(body);
+        else if (action === 'updateCollection') out = updateCollection(body);
+        else if (action === 'stopCustomer') out = stopCustomer(body);
+        else if (action === 'clearUnpaid') out = clearUnpaid(body);
+        else if (action === 'saveInspection') out = saveInspection(body);
+        else if (action === 'saveCustomerInfo') out = saveCustomerInfo(body);
+        else if (action === 'photoUpload') out = photoUpload(body);
+        else if (action === 'photoDelete') out = photoDelete(body);
+        else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
+        else out = { ok: false, error: '알 수 없는 요청: ' + action };
+        if (reqId && out && out.ok) rememberRequest(reqId, action, out);
+      }
     } finally {
       lock.releaseLock();
     }
@@ -132,6 +150,64 @@ function output(obj, callback) {
   return ContentService
     .createTextOutput(json)
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ------------------------------------------------------------------ */
+/*  🔁 요청 기록 — 같은 요청ID가 다시 오면 처음 응답을 그대로 돌려준다    */
+/*  no-cors 로 보내 응답을 못 읽은 기록을 다시 보낼 때 중복 저장을 막는다 */
+/* ------------------------------------------------------------------ */
+var REQ_LOG_KEEP = 800;
+
+function requestLogSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var s = ss.getSheetByName(CONFIG.requestLog);
+  if (!s) {
+    s = ss.insertSheet(CONFIG.requestLog);
+    s.getRange(1, 1, 1, 4).setValues([['요청ID', '시각', '액션', '응답JSON']]);
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+
+function findRequestResult(reqId) {
+  reqId = String(reqId || '').trim();
+  if (!reqId) return null;
+  var s = requestLogSheet_();
+  var last = s.getLastRow();
+  if (last < 2) return null;
+  var ids = s.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === reqId) {
+      var row = s.getRange(i + 2, 1, 1, 4).getValues()[0];
+      try { return JSON.parse(String(row[3])); } catch (e) { return { ok: true }; }
+    }
+  }
+  return null;
+}
+
+function rememberRequest(reqId, action, out) {
+  try {
+    var json = JSON.stringify(out);
+    if (json.length > 45000) return;   // 셀 글자 수 제한(5만) — 너무 큰 응답은 기록 생략
+    var s = requestLogSheet_();
+    s.appendRow([reqId, nowIso(), action, json]);
+    var last = s.getLastRow();
+    if (last > REQ_LOG_KEEP + 1) s.deleteRows(2, last - REQ_LOG_KEEP - 1);
+  } catch (e) { /* 기록 실패가 본 요청을 막지 않게 */ }
+}
+
+/* 시트 3탭(거래처현황·방문·체크기록·최근거래내역)을 통째로 돌려준다 (v1.3.7) */
+function fullBackup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var out = { ok: true, version: VERSION, time: nowIso(), sheet: ss.getName(), tabs: {} };
+  var names = [CONFIG.customers, CONFIG.checks, CONFIG.transactions];
+  for (var i = 0; i < names.length; i++) {
+    var s = ss.getSheetByName(names[i]);
+    if (!s) { out.tabs[names[i]] = { headers: [], rows: [] }; continue; }
+    var v = s.getDataRange().getValues();
+    out.tabs[names[i]] = { headers: v.length ? v[0] : [], rows: v.length > 1 ? v.slice(1) : [] };
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -280,18 +356,21 @@ function createCheck(body) {
   var vessel = String(body.vessel || '');
   var level = body.level === '' || body.level === null || body.level === undefined ? '' : num(body.level);
   var memo = String(body.memo || '');
+  var meterReset = isTrue(body.meterReset);
 
-  // 직전 계량기 대비 사용량
+  // 직전 계량기 대비 사용량 (계량기 교체·초기화면 새 기준으로 저장하고 사용량은 계산하지 않는다)
   var usage = '';
   var prevMeter = num(customerRow[acctMap['최근계량기']]);
-  if (meter !== '' && prevMeter !== '' && prevMeter !== null) {
+  if (meterReset) {
+    usage = '';
+  } else if (meter !== '' && prevMeter !== '' && prevMeter !== null) {
     var diff = Math.round((Number(meter) - Number(prevMeter)) * 1000) / 1000;
     if (!isNaN(diff) && Math.abs(diff) < 100000) usage = diff;
   }
 
   // 월말 정산은 먼저 검사해 두고(체크 기록은 그대로 저장), 실제 매출은 체크를 저장한 뒤에 만든다
   var plan = null;
-  if (isTrue(body.monthlySettlement)) {
+  if (isTrue(body.monthlySettlement) && !meterReset) {
     plan = planMonthlySettlement(body, code, name, dateStr, meter, customerRow, acctMap);
     plan.code = code;
     plan.name = name;
@@ -318,6 +397,10 @@ function createCheck(body) {
   if (meter !== '') acct.getRange(rowIndex, acctMap['최근계량기'] + 1).setValue(meter);
   if (vessel) acct.getRange(rowIndex, acctMap['용기상태(○사용중·●사용전)'] + 1).setValue(vessel);
   if (level !== '' && acctMap['최근잔량'] !== undefined) acct.getRange(rowIndex, acctMap['최근잔량'] + 1).setValue(level);
+  if (meterReset && meter !== '') {
+    if (acctMap['최근검침일(V020)'] !== undefined) acct.getRange(rowIndex, acctMap['최근검침일(V020)'] + 1).setValue(dateStr);
+    if (acctMap['최근검침(V020)'] !== undefined) acct.getRange(rowIndex, acctMap['최근검침(V020)'] + 1).setValue(meter);
+  }
 
   var updated = customerFromRow(acct.getRange(rowIndex, 1, 1, acct.getLastColumn()).getValues()[0], acctMap);
 
@@ -346,7 +429,8 @@ function createCheck(body) {
       vessel: vessel,
       level: level,
       usage: usage,
-      memo: memo
+      memo: memo,
+      meterReset: meterReset
     },
     customer: updated
   };
