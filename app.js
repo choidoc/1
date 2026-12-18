@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.25';
+  var VERSION = '1.4.26';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -83,6 +83,7 @@
     infoCode: null,       // 🧾 사업자번호 시트에서 고치는 거래처
     photos: {},           // 📷 거래처코드 → 사진 목록
     photosAt: {},         // 사진 목록을 마지막으로 받아 온 시각 (ms)
+    photosErr: {},        // 📷 거래처코드 → 사진 목록을 못 받았을 때 보여 줄 안내 (v1.4.26)
     photoImg: {},         // 📷 파일ID → dataURL (한 번 받은 사진은 다시 받지 않음)
     photoLoading: {},     // 지금 받고 있는 파일ID
     photoCode: null,      // 크게 보고 있는 사진의 거래처
@@ -1775,6 +1776,7 @@
         if (!d || !d.ok) throw new Error((d && d.error) || '사진 목록을 받지 못했습니다');
         state.photos[key] = d.photos || [];
         state.photosAt[key] = Date.now();
+        state.photosErr = state.photosErr || {};
         state.photosErr[key] = '';
         if (String(state.detailCode) === key) renderPhotos(key);
       })
