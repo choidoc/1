@@ -29,15 +29,22 @@
  *                  공급자서명유무, 소비자서명유무, 비고,
  *                  공급자서명이미지, 소비자서명이미지 (data:image/... base64)
  *                  (없으면 첫 저장 때 자동으로 만들고 머리글을 넣습니다)
+ *   거래처사진    : 사진ID, 등록일시, 거래처코드, 거래처명, 메모, 파일명,
+ *                  Drive파일ID, 크기KB, 상태  (1.3.6 — 사진은 드라이브 폴더에,
+ *                  목록은 이 탭에. 첫 사진을 올릴 때 탭과 머리글을 만듭니다)
  */
 
-var VERSION = '1.3.5';
+var VERSION = '1.3.6';
+
+/* 📷 거래처 사진을 모아 두는 구글 드라이브 폴더 (서원가스_거래처_사진) */
+var PHOTO_FOLDER_ID = '1FJw77h4tBVRHIHJeogUx_uXRJTycTunk';
 
 var CONFIG = {
   customers: '거래처현황',
   checks: '방문·체크기록',
   transactions: '최근거래내역',
   inspections: '안전점검표',
+  photos: '거래처사진',
   bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
   customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
   customerTx: 600          // 거래처 상세에 내려줄 거래 건수 (작년까지 날짜별 내역에 쓰려고 늘림)
@@ -69,6 +76,10 @@ function doGet(e) {
       out = inspectionSummary();
     } else if (action === 'visitSuggest') {
       out = visitSuggest();
+    } else if (action === 'photos') {
+      out = photosList(p.code);
+    } else if (action === 'photoImage') {
+      out = photoImage(p.fileId);
     } else {
       out = { ok: false, error: '알 수 없는 요청: ' + action };
     }
@@ -98,6 +109,8 @@ function doPost(e) {
       else if (action === 'clearUnpaid') out = clearUnpaid(body);
       else if (action === 'saveInspection') out = saveInspection(body);
       else if (action === 'saveCustomerInfo') out = saveCustomerInfo(body);
+      else if (action === 'photoUpload') out = photoUpload(body);
+      else if (action === 'photoDelete') out = photoDelete(body);
       else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
       else out = { ok: false, error: '알 수 없는 요청: ' + action };
     } finally {
@@ -1516,6 +1529,200 @@ function inspectionFromRow(r, map) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  📷 거래처 사진                                                     */
+/* ------------------------------------------------------------------ */
+/*
+ * 사진은 구글 드라이브 폴더(PHOTO_FOLDER_ID)에 두고, 장부 시트의
+ * '거래처사진' 탭이 그 목록을 가집니다.
+ *   사진ID | 등록일시 | 거래처코드 | 거래처명 | 메모 | 파일명 | Drive파일ID | 크기KB | 상태
+ * 지운 사진은 줄을 지우지 않고 상태만 '삭제'로 바꿉니다(되살릴 수 있게).
+ */
+
+var PHOTO_HEADERS = ['사진ID', '등록일시', '거래처코드', '거래처명', '메모', '파일명', 'Drive파일ID', '크기KB', '상태'];
+
+/** 거래처사진 탭을 찾고, 없거나 비었으면 머리글까지 만들어 둔다. */
+function photosSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(CONFIG.photos);
+  if (!sheet) sheet = ss.insertSheet(CONFIG.photos);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, PHOTO_HEADERS.length).setValues([PHOTO_HEADERS]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function photoFromRow(r, map) {
+  function g(k) { return map[k] === undefined ? '' : r[map[k]]; }
+  var code = String(g('거래처코드') === null ? '' : g('거래처코드')).trim();
+  return {
+    id: String(g('사진ID') || '').trim(),
+    savedAt: String(g('등록일시') || '').trim(),
+    code: code,
+    name: String(g('거래처명') || ''),
+    caption: String(g('메모') || ''),
+    fileName: String(g('파일명') || ''),
+    fileId: String(g('Drive파일ID') || '').trim(),
+    sizeKb: num(g('크기KB')),
+    state: String(g('상태') || '활성').trim() || '활성'
+  };
+}
+
+/** GET ?action=photos[&code=49] — 살아 있는(상태 ≠ 삭제) 사진 목록, 최신 등록 순.
+ *  code 가 없으면 전체 거래처의 사진을 돌려줍니다. */
+function photosList(code) {
+  code = String(code || '').trim();
+  var sheet = photosSheet();
+  var last = sheet.getLastRow();
+  if (last < 2) return { ok: true, version: VERSION, time: nowIso(), count: 0, photos: [] };
+  var map = headerMap(sheet);
+  var values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
+  var out = [];
+  for (var i = 0; i < values.length; i++) {
+    var p = photoFromRow(values[i], map);
+    if (!p.id && !p.fileId) continue;
+    if (p.state === '삭제') continue;
+    if (code && p.code !== code) continue;
+    out.push(p);
+  }
+  out.sort(function (a, b) {
+    if (a.savedAt !== b.savedAt) return a.savedAt < b.savedAt ? 1 : -1;
+    return a.id < b.id ? 1 : -1;
+  });
+  return { ok: true, version: VERSION, time: nowIso(), count: out.length, photos: out };
+}
+
+/** GET ?action=photoImage&fileId=... — 드라이브 사진 한 장을 data URL 로.
+ *  (앱은 이 값을 <img> 에 넣어 썬네일·큰 사진을 그립니다) */
+function photoImage(fileId) {
+  fileId = String(fileId || '').trim();
+  if (!fileId) throw new Error('파일ID가 없습니다.');
+  var blob = DriveApp.getFileById(fileId).getBlob();
+  var type = blob.getContentType() || 'image/jpeg';
+  if (type.indexOf('image/') !== 0) type = 'image/jpeg';
+  return {
+    ok: true,
+    version: VERSION,
+    time: nowIso(),
+    fileId: fileId,
+    mimeType: type,
+    dataUrl: 'data:' + type + ';base64,' + Utilities.base64Encode(blob.getBytes())
+  };
+}
+
+/** 사진 파일명 — 쓸 수 없는 글자를 지우고, 비면 코드_이름_시각.jpg 로 만든다. */
+function photoFileName(v, code, name) {
+  var s = String(v || '').replace(/[\\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) {
+    var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+    s = pad(code) + '_' + String(name || '사진').replace(/[\\\/:*?"<>|\s]/g, '') + '_' +
+      Utilities.formatDate(new Date(), tz, 'yyyyMMdd_HHmmss') + '.jpg';
+  }
+  if (!/\.(jpe?g|png|webp)$/i.test(s)) s += '.jpg';
+  return s.slice(0, 120);
+}
+
+/** POST action=photoUpload {code, name, caption, fileName, dataUrl}
+ *  → 드라이브에 올리고 거래처사진 탭에 한 줄 추가. */
+function photoUpload(body) {
+  var code = String(body.code || '').trim();
+  if (!code) throw new Error('거래처코드가 없습니다.');
+  var name = String(body.name || '').trim();
+  var caption = String(body.caption || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  var dataUrl = String(body.dataUrl || '');
+  var m = dataUrl.match(/^data:([^;]+);base64,([\s\S]*)$/);
+  if (!m) throw new Error('사진 데이터가 아닙니다.');
+
+  var mime = String(m[1] || 'image/jpeg');
+  if (mime.indexOf('image/') !== 0) throw new Error('사진 파일만 올릴 수 있습니다.');
+  var bytes = Utilities.base64Decode(m[2]);
+  if (!bytes || !bytes.length) throw new Error('사진이 비어 있습니다.');
+  if (bytes.length > 4 * 1024 * 1024) throw new Error('사진이 너무 큽니다(4MB 이하).');
+
+  var fileName = photoFileName(body.fileName, code, name);
+  var blob = Utilities.newBlob(bytes, mime, fileName);
+  var folder = DriveApp.getFolderById(PHOTO_FOLDER_ID);
+  var file = folder.createFile(blob);
+
+  var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+  var now = new Date();
+  var savedAt = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
+  /* 앱이 미리 정해 둔 사진ID 가 있으면 그대로 씁니다(앱·시트·드라이브가 같은 이름을 갖도록) */
+  var id = String(body.id || '').replace(/[^A-Za-z0-9_\-]/g, '').slice(0, 80);
+  if (!id) {
+    id = 'p_' + code + '_' + Utilities.formatDate(now, tz, 'yyyyMMddHHmmss') +
+         '_' + String(Math.floor(Math.random() * 900) + 100);
+  }
+  var sizeKb = Math.max(1, Math.round(bytes.length / 1024));
+
+  var sheet = photosSheet();
+  var map = headerMap(sheet);
+  if (map['사진ID'] === undefined) {
+    sheet.getRange(1, 1, 1, PHOTO_HEADERS.length).setValues([PHOTO_HEADERS]).setFontWeight('bold');
+    map = headerMap(sheet);
+  }
+  var row = new Array(sheet.getLastColumn() || PHOTO_HEADERS.length);
+  for (var i = 0; i < row.length; i++) row[i] = '';
+  row[map['사진ID']] = id;
+  row[map['등록일시']] = savedAt;
+  row[map['거래처코드']] = code;
+  row[map['거래처명']] = name;
+  if (map['메모'] !== undefined) row[map['메모']] = caption;
+  if (map['파일명'] !== undefined) row[map['파일명']] = fileName;
+  row[map['Drive파일ID']] = file.getId();
+  if (map['크기KB'] !== undefined) row[map['크기KB']] = sizeKb;
+  if (map['상태'] !== undefined) row[map['상태']] = '활성';
+  sheet.appendRow(row);
+
+  return {
+    ok: true, version: VERSION, time: nowIso(),
+    photo: {
+      id: id, savedAt: savedAt, code: code, name: name, caption: caption,
+      fileName: fileName, fileId: file.getId(), sizeKb: sizeKb, state: '활성'
+    }
+  };
+}
+
+/** POST action=photoDelete {id, fileId}
+ *  → 거래처사진 탭의 그 줄을 '삭제'로 바꾸고 드라이브 파일은 휴지통으로.
+ *    드라이브 쪽이 실패해도 시트 상태는 삭제로 남깁니다(목록에서 빠지게). */
+function photoDelete(body) {
+  var id = String(body.id || '').trim();
+  var fileId = String(body.fileId || '').trim();
+  if (!id && !fileId) throw new Error('지울 사진ID가 없습니다.');
+
+  var sheet = photosSheet();
+  var last = sheet.getLastRow();
+  var map = headerMap(sheet);
+  var trashed = false;
+  var note = '';
+
+  if (last >= 2 && map['사진ID'] !== undefined) {
+    var ids = sheet.getRange(2, map['사진ID'] + 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() !== id) continue;
+      if (!fileId && map['Drive파일ID'] !== undefined) {
+        fileId = String(sheet.getRange(i + 2, map['Drive파일ID'] + 1).getValue() || '').trim();
+      }
+      if (map['상태'] !== undefined) {
+        sheet.getRange(i + 2, map['상태'] + 1).setValue('삭제');
+      }
+      break;
+    }
+  }
+
+  if (fileId) {
+    try {
+      DriveApp.getFileById(fileId).setTrashed(true);
+      trashed = true;
+    } catch (err) {
+      note = String(err && err.message ? err.message : err);
+    }
+  }
+  return { ok: true, version: VERSION, time: nowIso(), id: id, fileId: fileId, trashed: trashed, note: note };
+}
+
+/* ------------------------------------------------------------------ */
 /*  도우미                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1622,7 +1829,7 @@ function nowIso() {
 /** 설치 확인용 — 편집기에서 실행하면 시트 구조를 점검합니다. */
 function testSetup() {
   var report = [];
-  [CONFIG.customers, CONFIG.checks, CONFIG.transactions, CONFIG.inspections].forEach(function (name) {
+  [CONFIG.customers, CONFIG.checks, CONFIG.transactions, CONFIG.inspections, CONFIG.photos].forEach(function (name) {
     var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
     report.push(name + ': ' + (s ? (s.getLastRow() - 1) + '행' : '없음'));
   });

@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.23';
+  var VERSION = '1.4.24';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -80,7 +80,15 @@
     sugAt: 0,
     sugServer: false,
     sugOpen: false,       // 방문 탭 추천 ‘더 보기’ 펼침
-    infoCode: null        // 🧾 사업자번호 시트에서 고치는 거래처
+    infoCode: null,       // 🧾 사업자번호 시트에서 고치는 거래처
+    photos: {},           // 📷 거래처코드 → 사진 목록
+    photosAt: {},         // 사진 목록을 마지막으로 받아 온 시각 (ms)
+    photoImg: {},         // 📷 파일ID → dataURL (한 번 받은 사진은 다시 받지 않음)
+    photoLoading: {},     // 지금 받고 있는 파일ID
+    photoCode: null,      // 크게 보고 있는 사진의 거래처
+    photoIdx: 0,
+    photoTarget: null,    // 사진을 올릴 거래처
+    photoShot: null       // 줄여 둔 사진 {dataUrl, kb, name}
   };
 
   /* ------------------------------ 저장소 ------------------------------ */
@@ -1464,6 +1472,7 @@
     openSheet('#detailSheet');
 
     if (state.meta.url) refreshDetail(code);
+    loadPhotos(code);
   }
 
   /* 시트에서 이 거래처의 체크·거래를 다시 받아 상세를 다시 그립니다 */
@@ -1552,6 +1561,12 @@
       unpaidCell(c) +
       '</div>';
     html += '</div>';
+
+    /* 📷 사진 — 거래처의 보일러·탱크·표지판 사진 (시트 ‘거래처사진’ + 드라이브) */
+    html += '<div class="block" id="photoBlock">' +
+      '<div class="block-title">📷 사진 <span class="right" id="photoCount"></span>' +
+      '<button class="blk-more" id="photoAddBtn" type="button">+ 사진 추가</button></div>' +
+      '<div id="photoBody"></div></div>';
 
     // 최근 체크
     html += '<div class="block"><div class="block-title">최근 체크 <span class="right">' + (checks.length || 0) + '건</span></div>';
@@ -1661,6 +1676,9 @@
     // 명세표는 상세 화면에 불러온 거래·체크 내역을 그대로 쓴다
     state.detailTx = txAll;
     state.detailChecks = checks;
+    renderPhotos(c.code);
+    var padd = $('#photoAddBtn');
+    if (padd) padd.onclick = function () { pickPhoto(c); };
     var dcol = $('#detailCollect');
     if (dcol) dcol.onclick = function () { openCollect(c.code); };
     var dstop = $('#detailStop');
@@ -1682,6 +1700,269 @@
       if (!c.phone) return toast('연락처가 없습니다', 'warn');
       location.href = 'tel:' + digits(c.phone.split('/')[0]);
     };
+  }
+
+  /* ------------------------------ 📷 사진 ------------------------------ */
+  /* 사진 원본은 드라이브에, 목록은 시트 ‘거래처사진’ 탭에 있습니다(Code.gs 1.3.6). */
+
+  /* 사진 목록·올리기·지우기가 시트 백엔드(1.3.6)를 만나지 못했을 때의 안내말 */
+  function photoErrText(msg) {
+    var m = String(msg || '');
+    if (m.indexOf('알 수 없는 요청') >= 0 || m.indexOf('photoUpload') >= 0 ||
+        m.indexOf('photoDelete') >= 0 || m.indexOf('photoImage') >= 0) {
+      return '사진 기능은 구글 시트 백엔드(Code.gs 1.3.6)를 배포한 뒤에 쓸 수 있습니다';
+    }
+    if (!m) return '사진을 불러오지 못했습니다';
+    if (/Failed to fetch|NetworkError|load failed/i.test(m)) return '사진을 불러오지 못했습니다 · 연결을 확인하세요';
+    return '사진을 불러오지 못했습니다 (' + m.slice(0, 60) + ')';
+  }
+
+  function loadPhotos(code, force) {
+    var key = String(code);
+    var now = Date.now();
+    if (!state.meta.url) {
+      if (!state.photos[key]) state.photos[key] = [];
+      renderPhotos(key);
+      return;
+    }
+    if (!force && state.photos[key] && (now - (state.photosAt[key] || 0) < 30000)) {
+      renderPhotos(key);
+      return;
+    }
+    apiGet('action=photos&code=' + encodeURIComponent(key))
+      .then(function (d) {
+        if (!d || !d.ok) throw new Error((d && d.error) || '사진 목록을 받지 못했습니다');
+        state.photos[key] = d.photos || [];
+        state.photosAt[key] = Date.now();
+        state.photosErr[key] = '';
+        if (String(state.detailCode) === key) renderPhotos(key);
+      })
+      .catch(function (err) {
+        if (!state.photos[key]) state.photos[key] = [];
+        state.photosErr = state.photosErr || {};
+        state.photosErr[key] = photoErrText(err && err.message);
+        if (String(state.detailCode) === key) renderPhotos(key, true);
+      });
+  }
+
+  function renderPhotos(code, failed) {
+    var box = $('#photoBody');
+    if (!box) return;
+    var key = String(code);
+    var list = state.photos[key];
+    var cnt = $('#photoCount');
+    if (!list) {
+      if (cnt) cnt.textContent = '';
+      box.innerHTML = '<div class="loading-line">' +
+        (state.meta.url ? '사진을 불러오는 중…' : '시트를 연결하면 사진이 보입니다') + '</div>';
+      return;
+    }
+    if (cnt) cnt.textContent = list.length ? list.length + '장' : '';
+    if (!list.length) {
+      var why = (state.photosErr && state.photosErr[key]) || '';
+      box.innerHTML = failed || why
+        ? '<div class="photo-empty">' + esc(why || '사진을 불러오지 못했습니다') +
+          '<small>사진은 구글 드라이브 ‘서원가스_거래처_사진’ 폴더에 모입니다</small></div>'
+        : '<div class="photo-empty">이 거래처 사진이 아직 없습니다<small>보일러·탱크 명판이나 가스통 자리를 찍어 두면 다음에 찾기 쉬워집니다</small></div>';
+      return;
+    }
+    var html = '<div class="photo-grid">';
+    list.forEach(function (p, i) {
+      var cap = p.caption || '';
+      html += '<button class="photo-cell" type="button" data-pi="' + i + '">' +
+        '<img alt="' + esc(cap || '사진') + '" data-fid="' + esc(p.fileId || '') + '">' +
+        '<span class="pc-txt">' +
+          (cap ? '<span class="cap">' + esc(cap) + '</span>' : '') +
+          '<span class="dt">' + esc(fmtMonthDay(p.savedAt)) + '</span>' +
+        '</span></button>';
+    });
+    html += '</div>';
+    box.innerHTML = html;
+    $$('.photo-cell', box).forEach(function (b) {
+      b.onclick = function () { openPhotoView(key, Number(b.getAttribute('data-pi'))); };
+    });
+    fillPhotos(box);
+  }
+
+  /* 썬네일 그림은 한 장씩 받아 채웁니다 (한 번 받은 사진은 기억해 둡니다) */
+  function fillPhotos(box) {
+    $$('img[data-fid]', box).forEach(function (img) {
+      var fid = img.getAttribute('data-fid');
+      if (!fid) return;
+      if (state.photoImg[fid]) { img.src = state.photoImg[fid]; return; }
+      loadPhotoImage(fid, function (url) { if (url) img.src = url; });
+    });
+  }
+
+  function loadPhotoImage(fileId, cb) {
+    if (state.photoImg[fileId]) return cb(state.photoImg[fileId]);
+    if (state.photoLoading[fileId]) { state.photoLoading[fileId].push(cb); return; }
+    state.photoLoading[fileId] = [cb];
+    function done(url) {
+      var waits = state.photoLoading[fileId] || [];
+      delete state.photoLoading[fileId];
+      waits.forEach(function (f) { try { f(url); } catch (e) {} });
+    }
+    apiGet('action=photoImage&fileId=' + encodeURIComponent(fileId))
+      .then(function (d) {
+        var url = d && d.ok ? (d.dataUrl || '') : '';
+        if (url) state.photoImg[fileId] = url;
+        done(url);
+      })
+      .catch(function () { done(''); });
+  }
+
+  /* 큰 사진 보기 */
+  function openPhotoView(code, idx) {
+    var list = state.photos[String(code)] || [];
+    var p = list[idx];
+    if (!p) return;
+    state.photoCode = String(code);
+    state.photoIdx = idx;
+    var img = $('#photoViewImg');
+    img.removeAttribute('src');
+    if (state.photoImg[p.fileId]) img.src = state.photoImg[p.fileId];
+    else loadPhotoImage(p.fileId, function (url) { if (url) img.src = url; });
+    $('#photoViewCap').textContent = p.caption || '';
+    $('#photoViewMeta').textContent = p.savedAt || '사진';
+    $('#photoViewDel').hidden = false;
+    $('#photoViewDel').disabled = false;
+    $('#photoViewDel').textContent = '삭제';
+    $('#photoViewConfirm').hidden = true;
+    $('#photoView').hidden = false;
+    requestAnimationFrame(function () { $('#photoView').classList.add('open'); });
+  }
+
+  function closePhotoView() {
+    var el = $('#photoView');
+    if (!el || el.hidden) return;
+    el.classList.remove('open');
+    setTimeout(function () {
+      el.hidden = true;
+      $('#photoViewImg').removeAttribute('src');
+    }, 200);
+  }
+
+  /* 사진 지우기 — 앱 기본 확인창 대신 화면 안에서 한 번 더 묻습니다 */
+  function deletePhoto() {
+    var key = state.photoCode;
+    var list = state.photos[key] || [];
+    var p = list[state.photoIdx];
+    if (!p) return;
+    var yes = $('#photoViewDelYes');
+    yes.disabled = true;
+    yes.textContent = '지우는 중…';
+    apiPost({ action: 'photoDelete', id: p.id, fileId: p.fileId || '' })
+      .then(function (d) {
+        yes.disabled = false;
+        yes.textContent = '지우기';
+        if (!d || !d.ok) {
+          toast(photoErrText((d && d.error) || ''), 'err');
+          return;
+        }
+        state.photos[key] = list.filter(function (x) { return x.id !== p.id; });
+        state.photosAt[key] = Date.now();
+        closePhotoView();
+        renderPhotos(key);
+        toast('사진을 지웠습니다', 'ok');
+      })
+      .catch(function () {
+        yes.disabled = false;
+        yes.textContent = '지우기';
+        toast('사진을 지우지 못했습니다 (연결을 확인하세요)', 'err');
+      });
+  }
+
+  /* 사진 고르기 → 긴 변 1280px · JPEG 0.78 로 줄이기 */
+  function pickPhoto(c) {
+    state.photoTarget = String(c.code);
+    if (!state.meta.url) return toast('시트를 연결하면 사진을 올릴 수 있습니다', 'warn');
+    var input = $('#photoFile');
+    input.value = '';
+    input.click();
+  }
+
+  function shrinkPhoto(file, cb) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var MAX = 1280;
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (!w || !h) { URL.revokeObjectURL(url); return cb(new Error('사진 크기를 읽지 못했습니다')); }
+      var k = Math.min(1, MAX / Math.max(w, h));
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k));
+      cv.height = Math.max(1, Math.round(h * k));
+      var ctx = cv.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      var dataUrl = cv.toDataURL('image/jpeg', 0.78);
+      cb(null, { dataUrl: dataUrl, kb: Math.max(1, Math.round(dataUrl.length * 0.75 / 1024)) });
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      cb(new Error('사진을 읽지 못했습니다'));
+    };
+    img.src = url;
+  }
+
+  function openPhotoAdd(code, shot) {
+    state.photoTarget = String(code);
+    state.photoShot = shot;
+    $('#photoAddPreview').src = shot.dataUrl;
+    $('#photoAddMemo').value = '';
+    $('#photoAddSub').textContent = (findCustomer(code) || {}).name || '거래처';
+    $('#photoAddHint').textContent = '긴 변 1280px · JPEG · ' + shot.kb + 'KB';
+    $('#photoAddSave').disabled = false;
+    $('#photoAddSave').textContent = '올리기';
+    openSheet('#photoAddSheet');
+  }
+
+  function savePhoto() {
+    var code = state.photoTarget;
+    var shot = state.photoShot;
+    if (!code || !shot) return;
+    var c = findCustomer(code) || { code: code, name: '' };
+    var memo = String($('#photoAddMemo').value || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    var btn = $('#photoAddSave');
+    btn.disabled = true;
+    btn.textContent = '올리는 중…';
+    apiPost({
+      action: 'photoUpload',
+      code: String(code),
+      name: c.name || '',
+      caption: memo,
+      fileName: '',
+      dataUrl: shot.dataUrl
+    })
+      .then(function (d) {
+        btn.disabled = false;
+        btn.textContent = '올리기';
+        if (!d || !d.ok) {
+          toast(photoErrText((d && d.error) || ''), 'err');
+          return;
+        }
+        var p = d.photo || {};
+        if (p.id) {
+          var key = String(code);
+          var list = (state.photos[key] || []).filter(function (x) { return x.id !== p.id; });
+          list.unshift(p);
+          state.photos[key] = list;
+          state.photosAt[key] = Date.now();
+          if (p.dataUrl) state.photoImg[p.fileId] = p.dataUrl;
+        }
+        state.photoShot = null;
+        closeSheet('#photoAddSheet');
+        renderPhotos(String(code));
+        toast('사진을 올렸습니다', 'ok');
+      })
+      .catch(function () {
+        btn.disabled = false;
+        btn.textContent = '올리기';
+        toast('사진을 올리지 못했습니다 (연결을 확인하세요)', 'err');
+      });
   }
 
   /* 체적 매출 한 줄의 사용량 — 수량 칸이 비면 메모의 '전~후' 지침 차이로 계산 */
@@ -3053,6 +3334,33 @@
 
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
+
+    /* 📷 사진 — 고르기·올리기·크게 보기·지우기 */
+    $('#photoFile').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      var code = state.photoTarget;
+      this.value = '';
+      if (!f || !code) return;
+      if (f.type && f.type.indexOf('image/') !== 0) return toast('사진 파일만 올릴 수 있습니다', 'warn');
+      shrinkPhoto(f, function (err, shot) {
+        if (err) return toast(err.message || '사진을 읽지 못했습니다', 'err');
+        openPhotoAdd(code, shot);
+      });
+    });
+    $('#photoAddClose').addEventListener('click', function () { closeSheet('#photoAddSheet'); });
+    $('#photoAddCancel').addEventListener('click', function () { closeSheet('#photoAddSheet'); });
+    $('#photoAddSave').addEventListener('click', savePhoto);
+    $('#photoViewClose').addEventListener('click', closePhotoView);
+    $('#photoViewBack').addEventListener('click', closePhotoView);
+    $('#photoViewDel').addEventListener('click', function () {
+      $('#photoViewDel').hidden = true;
+      $('#photoViewConfirm').hidden = false;
+    });
+    $('#photoViewDelNo').addEventListener('click', function () {
+      $('#photoViewConfirm').hidden = true;
+      $('#photoViewDel').hidden = false;
+    });
+    $('#photoViewDelYes').addEventListener('click', deletePhoto);
 
     /* 📅 미수·거래 내역 — 기간·구분 칩 */
     $('#unpaidClose').addEventListener('click', function () { closeSheet('#unpaidSheet'); });

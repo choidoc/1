@@ -1731,3 +1731,78 @@ button {
 }
 
 .suggest-note { margin-top: 6px; font-size: 11.5px; color: var(--warn); font-weight: 700; line-height: 1.4; }
+
+/* ===================== 📷 거래처 사진 ===================== */
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.photo-cell {
+  position: relative; display: block; padding: 0; border: 0; cursor: pointer;
+  border-radius: var(--r-md); overflow: hidden; background: var(--surface-2);
+  aspect-ratio: 4 / 3; font-family: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+  -webkit-tap-highlight-color: transparent;
+}
+.photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-cell img:not([src]) { opacity: 0; }
+.photo-cell:active { transform: scale(.985); }
+.photo-cell .pc-txt {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 16px 8px 6px; text-align: left; color: #fff;
+  background: linear-gradient(to top, rgba(6, 10, 18, .80), rgba(6, 10, 18, .32) 58%, transparent);
+}
+.photo-cell .cap {
+  font-size: 12.5px; font-weight: 800; letter-spacing: -.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.photo-cell .dt { font-size: 11px; font-weight: 600; opacity: .84; }
+.photo-empty {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 18px 14px; border-radius: var(--r-md);
+  border: 1px dashed var(--line-strong);
+  color: var(--text-3); font-size: 13px; font-weight: 700; text-align: center;
+}
+.photo-empty small { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.photo-preview {
+  margin: 12px 0 4px; border-radius: var(--r-md); overflow: hidden;
+  background: var(--surface-2); display: grid; place-items: center; min-height: 140px;
+}
+.photo-preview img { max-width: 100%; max-height: 48vh; object-fit: contain; display: block; }
+.photo-hint { padding: 6px 2px 0; font-size: 12px; font-weight: 600; color: var(--text-3); }
+
+/* 큰 사진 보기 */
+.photo-view {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; flex-direction: column;
+  background: #060a12; color: #fff;
+  opacity: 0; transition: opacity .18s ease;
+}
+.photo-view[hidden] { display: none; }
+.photo-view.open { opacity: 1; }
+.pv-bar { display: flex; align-items: center; gap: 10px; padding: calc(var(--safe-t) + 10px) 14px 8px; }
+.pv-meta {
+  flex: 1; min-width: 0; font-size: 12.5px; font-weight: 700; color: rgba(255, 255, 255, .72);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pv-x {
+  flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, .14); color: #fff;
+  font-size: 17px; font-weight: 700; line-height: 1; cursor: pointer;
+}
+.pv-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 6px 10px; }
+.pv-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; }
+.pv-foot { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px calc(var(--safe-b) + 16px); }
+.pv-cap { font-size: 14.5px; font-weight: 700; }
+.pv-acts, .pv-confirm { display: flex; align-items: center; gap: 8px; }
+.pv-acts[hidden], .pv-confirm[hidden] { display: none; }
+.pv-confirm span { flex: 1; font-size: 14px; font-weight: 700; }
+.pv-acts .btn, .pv-confirm .btn {
+  height: 48px; border: 0; border-radius: 14px;
+  background: rgba(255, 255, 255, .15); color: #fff; font-weight: 800;
+}
+.pv-acts .btn { flex: 1; }
+.pv-confirm .btn { flex: 0 0 auto; padding: 0 18px; }
+.pv-acts .btn.danger, .pv-confirm .btn.danger { background: #e5484d; color: #fff; }

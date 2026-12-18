@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.23">
+<link rel="stylesheet" href="styles.css?v=1.4.24">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -628,7 +628,55 @@
   </div>
 </section>
 
-<script src="invoice.js?v=1.4.23"></script>
-<script src="app.js?v=1.4.23"></script>
+<!-- 📷 사진 고르기 (숨은 파일 선택) · 올리기 확인 · 크게 보기 -->
+<input type="file" id="photoFile" accept="image/*" hidden>
+
+<section class="sheet" id="photoAddSheet" role="dialog" aria-modal="true" aria-labelledby="photoAddTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="photoAddTitle">📷 사진 추가</h2>
+      <div class="s" id="photoAddSub">거래처</div>
+    </div>
+    <button class="close-x" id="photoAddClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <div class="photo-preview"><img id="photoAddPreview" alt="올릴 사진"></div>
+    <div class="block">
+      <div class="block-title">메모 <span class="right">선택</span></div>
+      <input class="input" id="photoAddMemo" type="text" maxlength="40" placeholder="예) 보일러 명판 / 탱크 자리" autocomplete="off">
+    </div>
+    <div class="photo-hint" id="photoAddHint"></div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" id="photoAddCancel">취소</button>
+    <button class="btn primary" id="photoAddSave">올리기</button>
+  </div>
+</section>
+
+<div class="photo-view" id="photoView" hidden>
+  <div class="pv-bar">
+    <div class="pv-meta" id="photoViewMeta"></div>
+    <button class="pv-x" id="photoViewClose" aria-label="닫기">✕</button>
+  </div>
+  <div class="pv-stage"><img id="photoViewImg" alt="사진"></div>
+  <div class="pv-foot">
+    <div class="pv-cap" id="photoViewCap"></div>
+    <div class="pv-acts" id="photoViewActs">
+      <button class="btn danger" id="photoViewDel">삭제</button>
+      <button class="btn" id="photoViewBack">닫기</button>
+    </div>
+    <div class="pv-confirm" id="photoViewConfirm" hidden>
+      <span>이 사진을 지울까요?</span>
+      <button class="btn danger" id="photoViewDelYes">지우기</button>
+      <button class="btn" id="photoViewDelNo">취소</button>
+    </div>
+  </div>
+</div>
+
+<script src="invoice.js?v=1.4.24"></script>
+<script src="app.js?v=1.4.24"></script>
 </body>
 </html>
