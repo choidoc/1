@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.24';
+  var VERSION = '1.4.25';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -218,6 +218,19 @@
   function fmtNum(n) {
     if (n === '' || n == null || isNaN(Number(n))) return '—';
     return Number(n).toLocaleString('ko-KR');
+  }
+
+  /* 압력 구분(단가기준) — 저압 0.4810 · 준저압 0.3978 (m³ ÷ 계수 = kg) */
+  function pressureInfo(c) {
+    var b = String((c && c.priceBasis) || '');
+    if (b.indexOf('준저압') >= 0) return { name: '준저압', factor: 0.3978 };
+    if (b.indexOf('저압') >= 0) return { name: '저압', factor: 0.4810 };
+    return null;
+  }
+  function fmtKg(qty, c) {
+    var p = pressureInfo(c);
+    if (!p || qty === '' || qty == null || isNaN(Number(qty))) return '';
+    return (Number(qty) / p.factor).toFixed(2) + ' kg (' + p.name + ')';
   }
 
   function fmtMoney(n) {
@@ -653,7 +666,8 @@
       date: todayISO(),
       monthly: false,
       monthlyTouched: false,
-      price: ''
+      price: '',
+      meterReset: false
     };
 
     $('#checkTitle').textContent = c.name;
@@ -664,6 +678,8 @@
     $('#memoInput').value = '';
     $('#checkDate').value = state.check.date;
     $('#monthlyPrice').value = '';
+    $('#meterResetSwitch').checked = false;
+    $('#meterResetNote').hidden = true;
     $('#monthlyBlock').hidden = String(c.kind || '') !== '매달';
     $('#checkDateHint').textContent = String(c.kind || '') === '매달' ? '25일~말일 = 월말 정산' : '';
     resetMonthlyDefault();
@@ -753,6 +769,14 @@
     var card = $('#monthlyPreview');
     var note = $('#mpNote');
     var priceWrap = $('#mpPriceWrap');
+    if (state.check && state.check.meterReset) {
+      card.hidden = true;
+      priceWrap.hidden = true;
+      note.hidden = false;
+      note.className = 'mp-note warn';
+      note.textContent = '계량기 교체 기록에서는 월말 정산을 할 수 없습니다';
+      return;
+    }
     if (!on) {
       card.hidden = true;
       priceWrap.hidden = true;
@@ -766,6 +790,7 @@
     $('#mpRange').textContent = info.prev === '' ? '직전 말일 검침 없음'
       : fmtNum(info.prev) + (info.meter === '' ? ' → —' : ' → ' + fmtNum(info.meter));
     $('#mpUsage').textContent = info.qty === '' ? '—' : fmtNum(info.qty) + ' m³';
+    if ($('#mpKg')) $('#mpKg').textContent = info.qty === '' ? '—' : (fmtKg(info.qty, c) || '압력 구분 없음');
     $('#mpPrice').textContent = info.price ? fmtNum(info.price) + '원/m³' : '단가 없음';
     $('#mpAmount').textContent = info.amount === '' ? '—' : fmtNum(info.amount) + '원';
     $('#mpDate').textContent = info.date ? fmtDateKo(info.date) + ' 매출' : '—';
@@ -801,6 +826,12 @@
     var badge = $('#usageBadge');
     var hint = $('#usageHint');
 
+    if (state.check && state.check.meterReset) {
+      badge.textContent = '교체';
+      badge.className = 'usage-badge';
+      hint.textContent = '계량기 교체 — 새 지침을 기준으로 저장하고 이번 회차 사용량은 계산하지 않습니다';
+      return;
+    }
     if (raw === '') {
       badge.textContent = '—';
       badge.className = 'usage-badge';
@@ -822,7 +853,7 @@
     } else {
       badge.textContent = '+' + diff.toLocaleString('ko-KR');
       badge.className = 'usage-badge up';
-      hint.textContent = '직전 ' + fmtNum(prev) + ' → ' + fmtNum(raw);
+      hint.textContent = '직전 ' + fmtNum(prev) + ' → ' + fmtNum(raw) + (fmtKg(diff, c) ? ' · ' + fmtKg(diff, c) : '');
     }
   }
 
@@ -830,19 +861,22 @@
     var c = findCustomer(state.checkCode);
     if (!c) return;
     var v = state.check;
+    var reset = !!(state.check && state.check.meterReset);
     var meterRaw = $('#meterInput').value.replace(/[^0-9.]/g, '');
     var memo = $('#memoInput').value.trim();
+    if (reset && memo.indexOf('계량기 교체') < 0) memo = (memo ? memo + ' · ' : '') + '계량기 교체';
     var vessel = buildVessel(v);
     var level = v.level;
 
     var date = $('#checkDate').value || todayISO();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = todayISO();
     var prev = meterOf(c);
-    var usage = (meterRaw !== '' && prev !== '' && prev != null)
+    var usage = (!reset && meterRaw !== '' && prev !== '' && prev != null)
       ? Math.round((Number(meterRaw) - Number(prev)) * 1000) / 1000 : '';
 
     // 📅 월말 정산 — 매달 거래처에서 스위치가 쳐 있으면 그 달 말일 매출을 함께 만든다
-    var monthly = String(c.kind || '') === '매달' && !!state.check.monthly;
+    if (reset && state.check.monthly) { toast('계량기 교체 기록에서는 월말 정산을 할 수 없습니다. 월말 정산 스위치를 끄고 저장해 주세요', 'warn'); return; }
+    var monthly = String(c.kind || '') === '매달' && !!state.check.monthly && !reset;
     var mInfo = null;
     if (monthly) {
       if (meterRaw === '') { toast('월말 정산은 계량기 숫자가 있어야 합니다', 'warn'); return; }
@@ -871,6 +905,7 @@
     state.checks.unshift(rec);
     c.lastCheck = date;
     if (meterRaw !== '') c.lastMeter = Number(meterRaw);
+    if (reset && meterRaw !== '') { c.lastReading = Number(meterRaw); c.lastReadingDate = date; }
     if (vessel) c.vessel = vessel;
     if (level !== null) c.level = level;
 
@@ -880,6 +915,7 @@
       status: 'pending',
       payload: { action: 'createCheck', code: String(c.code), name: c.name, date: date, meter: rec.meter, vessel: vessel, level: rec.level, memo: memo }
     };
+    if (reset) item.payload.meterReset = true;
     if (monthly) {
       item.payload.monthlySettlement = true;
       item.payload.unitPrice = mInfo.price;
@@ -1243,6 +1279,10 @@
 
     var c = findCustomer(state.collectCode);
     if (!c) return;
+    var unpaid = Number(c.unpaid || 0);
+    if (unpaid > 0 && amount > unpaid) {
+      if (!window.confirm('미수금 ' + fmtNum(unpaid) + '원보다 ' + fmtNum(amount - unpaid) + '원 더 받습니다. 초과 수금으로 저장할까요?')) return;
+    }
 
     var rec = {
       id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
@@ -1658,7 +1698,8 @@
     html += row('최근 검침', (c.lastReadingDate ? fmtDateKo(c.lastReadingDate) : '—') + (c.lastReading !== '' && c.lastReading != null ? ' · ' + fmtNum(c.lastReading) : ''));
     html += row('최근 체크', c.lastCheck ? fmtDateKo(c.lastCheck) : '—');
     if (c.unitPrice !== '' && c.unitPrice != null) {
-      html += row('체적 단가', fmtNum(c.unitPrice) + '원/m³' + (c.priceBasis ? ' (' + c.priceBasis + ')' : ''));
+      var pKg = pressureInfo(c);
+      html += row('체적 단가', fmtNum(c.unitPrice) + '원/m³' + (pKg ? ' · ' + fmtNum(Math.round(Number(c.unitPrice) * pKg.factor)) + '원/kg' : '') + (c.priceBasis ? ' (' + c.priceBasis + ')' : ''));
     }
     if (c.note) html += row('비고', c.note);
     html += row('거래처코드', c.code);
@@ -2767,22 +2808,32 @@
     });
   }
 
+  /* no-cors 로 보낸 요청은 응답을 읽을 수 없어서, 요청ID(reqId)로 서버에 결과를 다시 물어 확인한다 (v1.4.25) */
+  function confirmPosted(reqId) {
+    if (!reqId) return Promise.resolve({ ok: true, unconfirmed: true });
+    return apiGet('action=reqStatus&reqId=' + encodeURIComponent(reqId)).then(function (r) {
+      if (r && r.ok && r.found && r.response) return r.response;
+      return { ok: false, unconfirmed: true, error: '시트 응답을 확인하지 못했습니다 — 다시 시도합니다' };
+    }).catch(function () {
+      return { ok: false, unconfirmed: true, error: '시트 응답을 확인하지 못했습니다 — 다시 시도합니다' };
+    });
+  }
+
   function apiPost(payload) {
     var url = state.meta.url.trim();
     return fetch(url, {
-      method: 'POST',
-      redirect: 'follow',
+      method: 'POST', redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
     }).then(function (res) { return res.text(); })
       .then(function (t) { return JSON.parse(t); })
       .catch(function () {
         return fetch(url, {
-          method: 'POST',
-          mode: 'no-cors',
+          method: 'POST', mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
-        }).then(function () { return { ok: true, unconfirmed: true }; });
+        }).then(function () { return confirmPosted(payload && payload.reqId); })
+          .catch(function () { return { ok: false, unconfirmed: true, error: '연결할 수 없습니다 — 다시 시도합니다' }; });
       });
   }
 
@@ -2794,10 +2845,11 @@
     var chain = Promise.resolve();
     var sent = 0, failed = 0, firstError = '';
     pending.forEach(function (o) {
+      if (!o.payload.reqId) o.payload.reqId = o.id;
       chain = chain.then(function () {
         return apiPost(o.payload).then(function (r) {
-          if (r && r.ok) {
-            o.status = r.unconfirmed ? 'sent' : 'done';
+          if (r && r.ok && !r.unconfirmed) {
+            o.status = 'done';
             sent++;
             if (r.customer) {
               var i = state.customers.findIndex(function (x) { return String(x.code) === String(o.payload.code); });
@@ -2907,6 +2959,20 @@
     };
     download('서원가스_현장체크_백업_' + todayISO() + '.json', JSON.stringify(payload, null, 1));
     toast('JSON 파일로 내보냈습니다', 'ok');
+  }
+
+  /* 시트 3탭(거래처현황·방문·체크기록·최근거래내역)을 통째로 받아 JSON으로 (v1.4.25 / Code.gs 1.3.7) */
+  function exportFullBackup() {
+    if (!state.meta.url) { toast('설정에서 구글 시트를 먼저 연결해 주세요', 'warn'); return; }
+    toast('시트 전체를 받아오는 중…');
+    apiGet('action=fullBackup').then(function (d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || '시트 응답 오류');
+      d.app = '서원가스 현장체크'; d.appVersion = VERSION; d.kind = '전체 백업'; d.exportedAt = new Date().toISOString();
+      download('서원가스_전체백업_' + todayISO() + '.json', JSON.stringify(d));
+      toast('전체 백업을 내려받았습니다', 'ok');
+    }).catch(function (e) {
+      toast('전체 백업 실패: ' + (e && e.message ? e.message : '연결을 확인해 주세요'), 'err');
+    });
   }
 
   function importJSON(file) {
@@ -3267,6 +3333,12 @@
     });
 
     $('#meterInput').addEventListener('input', function () { updateUsage(); updateMonthly(); });
+    $('#meterResetSwitch').addEventListener('change', function () {
+      state.check.meterReset = this.checked;
+      $('#meterResetNote').hidden = !this.checked;
+      updateUsage();
+      updateMonthly();
+    });
 
     // 📅 월말 정산 스위치·단가·날짜
     $('#monthlySwitch').addEventListener('change', function () {
@@ -3487,6 +3559,7 @@
     $('#btnSyncNow').addEventListener('click', function () { sync(); });
 
     $('#btnExportJson').addEventListener('click', exportJSON);
+    $('#btnExportFull').addEventListener('click', exportFullBackup);
     $('#btnImportJson').addEventListener('click', function () { $('#fileJson').click(); });
     $('#fileJson').addEventListener('change', function (e) {
       if (e.target.files[0]) importJSON(e.target.files[0]);

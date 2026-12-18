@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.24">
+<link rel="stylesheet" href="styles.css?v=1.4.25">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -177,6 +177,9 @@
             <button class="btn" id="btnImportJson">JSON 가져오기</button>
           </div>
           <div class="btn-row">
+            <button class="btn" id="btnExportFull">전체 백업 (시트 3탭)</button>
+          </div>
+          <div class="btn-row">
             <button class="btn" id="btnExportXlsx">엑셀 내보내기</button>
             <button class="btn" id="btnImportXlsx">엑셀 가져오기</button>
           </div>
@@ -185,7 +188,7 @@
           </div>
           <input type="file" id="fileJson" accept=".json,application/json" class="hidden">
           <input type="file" id="fileXlsx" accept=".xlsx,.xls" class="hidden">
-          <div class="note-box" id="dataNote">내보낸 파일은 폰에 저장됩니다. 시트에 있는 자료는 여기로 백업해 두면 현장에서 인터넷이 없어도 그대로 보입니다.</div>
+          <div class="note-box" id="dataNote">내보낸 파일은 폰에 저장됩니다. 시트에 있는 자료는 여기로 백업해 두면 현장에서 인터넷이 없어도 그대로 보입니다. 전체 백업에는 안전점검표·사진은 빠집니다.</div>
         </div>
       </div>
 
@@ -225,7 +228,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.23</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.25</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -281,6 +284,11 @@
         <span class="usage-badge" id="usageBadge">—</span>
         <span class="muted" id="usageHint">계량기를 입력하면 자동으로 계산됩니다</span>
       </div>
+      <label class="switch-row" for="meterResetSwitch" style="margin-top:10px">
+        <span class="switch-text">계량기 교체·초기화</span>
+        <span class="switch"><input type="checkbox" id="meterResetSwitch"><span class="knob"></span></span>
+      </label>
+      <div class="mp-note" id="meterResetNote" hidden>새 지침을 기준으로 저장합니다 · 이번 회차는 사용량·월말 정산을 계산하지 않아요</div>
     </div>
 
     <div class="block">
@@ -297,6 +305,7 @@
       <div class="mp-card" id="monthlyPreview" hidden>
         <div class="mp-line"><span>지침</span><b id="mpRange">—</b></div>
         <div class="mp-line"><span>사용량</span><b id="mpUsage">—</b></div>
+        <div class="mp-line"><span>kg 환산</span><b id="mpKg">—</b></div>
         <div class="mp-line"><span>단가</span><b id="mpPrice">—</b></div>
         <div class="mp-line total"><span>예상 금액</span><b id="mpAmount">—</b></div>
         <div class="mp-line"><span>반영 날짜</span><b id="mpDate">—</b></div>
@@ -676,7 +685,7 @@
   </div>
 </div>
 
-<script src="invoice.js?v=1.4.24"></script>
-<script src="app.js?v=1.4.24"></script>
+<script src="invoice.js?v=1.4.25"></script>
+<script src="app.js?v=1.4.25"></script>
 </body>
 </html>
