@@ -34,12 +34,14 @@
  *                  목록은 이 탭에. 첫 사진을 올릴 때 탭과 머리글을 만듭니다)
  *   요청로그      : 요청ID, 시각, 액션, 응답JSON  (1.3.7 — 같은 요청ID가 다시 오면
  *                  처음 응답을 그대로 돌려줘 중복 저장을 막습니다. reqStatus 로 확인)
+ *   통화기록      : 일시, 구분, 발신번호, 연락처이름, 거래처코드, 거래처명, 비고
+ *                  (1.3.8 — MacroDroid 등에서 logCall 로 수신/부재중 자동 기록.
+ *                   15xx/16xx/18xx/080 및 농협·고객센터 등은 자동 제외)
  *
- * 1.3.7 변경 — 요청로그 탭·reqStatus(전송 확인)·fullBackup(시트 3탭 전체 백업)·
- *              meterReset(계량기 교체: 지침을 새 기준으로 저장, 사용량·월말 정산 미계산)
+ * 1.3.8 변경 — 통화기록 탭·logCall(수신/부재중 자동 기록 + 대표번호·농협 제외 + 거래처 매칭)·calls
  */
 
-var VERSION = '1.3.7';
+var VERSION = '1.3.8';
 
 /* 📷 거래처 사진을 모아 두는 구글 드라이브 폴더 (서원가스_거래처_사진) */
 var PHOTO_FOLDER_ID = '1FJw77h4tBVRHIHJeogUx_uXRJTycTunk';
@@ -51,6 +53,7 @@ var CONFIG = {
   inspections: '안전점검표',
   photos: '거래처사진',
   requestLog: '요청로그',
+  callLog: '통화기록',
   bootstrapChecks: 400,   // 앱 첫 화면에 내려줄 최근 체크 건수
   customerChecks: 40,     // 거래처 상세에 내려줄 체크 건수
   customerTx: 600          // 거래처 상세에 내려줄 거래 건수 (작년까지 날짜별 내역에 쓰려고 늘림)
@@ -91,6 +94,16 @@ function doGet(e) {
       out = hit ? { ok: true, found: true, response: hit } : { ok: true, found: false };
     } else if (action === 'fullBackup') {
       out = fullBackup();
+    } else if (action === 'logCall') {
+      var lock = LockService.getScriptLock();
+      lock.waitLock(15000);
+      try {
+        out = logCall(p);
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === 'calls') {
+      out = callsList(p.limit);
     } else {
       out = { ok: false, error: '알 수 없는 요청: ' + action };
     }
@@ -127,6 +140,7 @@ function doPost(e) {
         else if (action === 'saveCustomerInfo') out = saveCustomerInfo(body);
         else if (action === 'photoUpload') out = photoUpload(body);
         else if (action === 'photoDelete') out = photoDelete(body);
+        else if (action === 'logCall') out = logCall(body);
         else if (action === 'ping') out = { ok: true, version: VERSION, time: nowIso() };
         else out = { ok: false, error: '알 수 없는 요청: ' + action };
         if (reqId && out && out.ok) rememberRequest(reqId, action, out);
@@ -1910,10 +1924,149 @@ function nowIso() {
   return Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Seoul', "yyyy-MM-dd'T'HH:mm:ss");
 }
 
+function nowDateTimeText() {
+  return Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss');
+}
+
+function normalizePhoneDigits(raw) {
+  var d = String(raw || '').replace(/[^\d]/g, '');
+  if (d.indexOf('82') === 0 && d.length >= 10) d = '0' + d.slice(2);
+  return d;
+}
+
+function formatKoreanPhone(digits) {
+  if (!digits) return '';
+  if (digits.length === 11 && digits.indexOf('010') === 0) {
+    return digits.slice(0, 3) + '-' + digits.slice(3, 7) + '-' + digits.slice(7);
+  }
+  if (digits.length === 10 && digits.indexOf('02') === 0) {
+    return '02-' + digits.slice(2, 6) + '-' + digits.slice(6);
+  }
+  if (digits.length === 10) {
+    return digits.slice(0, 3) + '-' + digits.slice(3, 6) + '-' + digits.slice(6);
+  }
+  if (digits.length === 9 && digits.indexOf('02') === 0) {
+    return '02-' + digits.slice(2, 5) + '-' + digits.slice(5);
+  }
+  return digits;
+}
+
+function callLogSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var s = ss.getSheetByName(CONFIG.callLog);
+  if (!s) {
+    s = ss.insertSheet(CONFIG.callLog);
+    s.appendRow(['일시', '구분', '발신번호', '연락처이름', '거래처코드', '거래처명', '비고']);
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+
+function logCall(p) {
+  var type = String((p && p.type) || '수신').trim() || '수신';
+  var rawNumber = String((p && p.number) || '').trim();
+  var rawName = String((p && p.name) || '').trim();
+  if (/^\{.*\}$/.test(rawNumber)) rawNumber = '';
+  if (/^\{.*\}$/.test(rawName)) rawName = '';
+
+  var digits = normalizePhoneDigits(rawNumber);
+  var lowerName = rawName.toLowerCase();
+
+  // 대표번호(15xx/16xx/18xx), 수신자부담(080), 단축번호 및 농협·고객센터 등 제외
+  if (!digits || digits.length < 7) {
+    return { ok: true, skipped: true, reason: '발신번호 없음 또는 단축번호' };
+  }
+  if (/^(15|16|18)\d{6}$/.test(digits) || /^0215\d{4}$/.test(digits) || /^080/.test(digits)) {
+    return { ok: true, skipped: true, reason: '대표번호·080 제외 (' + digits + ')' };
+  }
+  var skipWords = ['농협', 'nh', '은행', '카드', '보험', '고객센터', '택배', '스팸', '광고'];
+  for (var i = 0; i < skipWords.length; i++) {
+    if (lowerName.indexOf(skipWords[i]) !== -1) {
+      return { ok: true, skipped: true, reason: '제외 키워드 (' + skipWords[i] + ')' };
+    }
+  }
+
+  // 거래처현황 연락처 매칭
+  var matchCode = '';
+  var matchName = '';
+  var noteParts = [];
+  try {
+    var cs = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.customers);
+    if (cs && cs.getLastRow() >= 2) {
+      var vals = cs.getDataRange().getValues();
+      var hdr = vals[0];
+      var map = {};
+      for (var c = 0; c < hdr.length; c++) map[String(hdr[c] || '').trim()] = c;
+      var tail8 = digits.length >= 8 ? digits.slice(-8) : digits;
+      for (var r = 1; r < vals.length; r++) {
+        var row = vals[r];
+        var phoneCell = String(row[map['연락처']] || '');
+        if (!phoneCell) continue;
+        var parts = phoneCell.split(/[\/,;]+/);
+        var hit = false;
+        for (var k = 0; k < parts.length; k++) {
+          var pd = normalizePhoneDigits(parts[k]);
+          if (!pd) continue;
+          if (pd === digits || (tail8.length === 8 && pd.slice(-8) === tail8)) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) {
+          matchCode = String(row[map['거래처코드']] || '').trim();
+          matchName = String(row[map['거래처명']] || '').trim();
+          var unpaid = num(row[map['미수금']]);
+          var lastChk = fmtDate(row[map['최근체크일']]);
+          if (unpaid && Number(unpaid) > 0) noteParts.push('미수 ' + Number(unpaid).toLocaleString() + '원');
+          if (lastChk) noteParts.push('최근체크 ' + lastChk);
+          break;
+        }
+      }
+    }
+  } catch (e) {}
+
+  var dt = nowDateTimeText();
+  var fmtNum = formatKoreanPhone(digits);
+  var s = callLogSheet_();
+  s.appendRow([dt, type, fmtNum, rawName, matchCode, matchName, noteParts.join(' · ')]);
+
+  return {
+    ok: true,
+    skipped: false,
+    time: dt,
+    type: type,
+    number: fmtNum,
+    name: rawName,
+    code: matchCode,
+    customerName: matchName
+  };
+}
+
+function callsList(limit) {
+  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.callLog);
+  if (!s || s.getLastRow() < 2) return { ok: true, calls: [] };
+  var vals = s.getDataRange().getValues();
+  var maxN = Math.min(Math.max(Number(limit) || 50, 1), 300);
+  var out = [];
+  for (var r = vals.length - 1; r >= 1 && out.length < maxN; r--) {
+    var row = vals[r];
+    out.push({
+      time: String(row[0] || ''),
+      type: String(row[1] || ''),
+      number: String(row[2] || ''),
+      name: String(row[3] || ''),
+      code: String(row[4] || ''),
+      customerName: String(row[5] || ''),
+      note: String(row[6] || '')
+    });
+  }
+  return { ok: true, calls: out };
+}
+
 /** 설치 확인용 — 편집기에서 실행하면 시트 구조를 점검합니다. */
 function testSetup() {
   var report = [];
-  [CONFIG.customers, CONFIG.checks, CONFIG.transactions, CONFIG.inspections, CONFIG.photos].forEach(function (name) {
+  [CONFIG.customers, CONFIG.checks, CONFIG.transactions, CONFIG.inspections, CONFIG.photos, CONFIG.callLog].forEach(function (name) {
     var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
     report.push(name + ': ' + (s ? (s.getLastRow() - 1) + '행' : '없음'));
   });
