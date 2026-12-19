@@ -7,7 +7,7 @@
 | --- | --- |
 | 앱 이름 | 서원가스 현장체크 |
 | 패키지 | `com.seowongas.check` |
-| 버전 | versionCode 1420 / versionName 1.4.20 |
+| 버전 | versionCode 1426 / versionName 1.4.26 |
 | 최소/대상 SDK | 24 (Android 7.0) / 34 (Android 14) |
 | 시작 URL | `https://choidoc.github.io/1/` |
 
@@ -45,7 +45,7 @@ JDK 17과 Android SDK(build-tools 34.0.0, platform 34)만 있으면 됩니다.
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk     # build-tools/34.0.0, platforms/android-34 필요
-bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.20.apk
+bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.26.apk
 ```
 
 ### 3) Gradle
