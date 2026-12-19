@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '들를 때 된 곳'
-  var VERSION = '1.4.26';
+  var VERSION = '1.4.27';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -75,6 +75,11 @@
     insp: {},             // 📋 거래처코드 → 최근 안전점검일 (YYYY-MM-DD)
     inspCount: {},        // 📋 거래처코드 → 점검 횟수
     inspAt: 0,            // 점검 요약을 받아 온 시각 (ms)
+    inspRows: [],         // 📋 시트 안전점검표 요약 목록 (inspectionSummary rows) — v1.4.27
+    inspFull: null,       // 📋 getInspections&limit=100 전체 상세 캐시 {at, rows} — v1.4.27
+    inspOpen: null,       // 📋 지금 열어 둔 안전점검표 기록 키
+    inspMap: {},          // 📋 화면에 그린 안전점검표 기록 참조 (키 → 행)
+    logFilter: 'all',     // 기록 탭 필터: all | check | collect | insp
     sug: null,            // 서버(visitSuggest)가 고른 추천
     sugCounts: {},
     sugAt: 0,
@@ -108,6 +113,8 @@
       state.insp = (d.meta && d.meta.insp) || {};
       state.inspCount = (d.meta && d.meta.inspCount) || {};
       state.inspAt = (d.meta && d.meta.inspAt) || 0;
+      var ic = readInspCache();
+      if (ic && ic.rows) state.inspRows = ic.rows.map(normalizeInspSummary).filter(function (r) { return r.code || r.name; });
       return true;
     } catch (e) { return false; }
   }
@@ -142,6 +149,8 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+
+  function escBr(s) { return esc(s).replace(/\n/g, '<br>'); }
 
   function norm(s) { return String(s || '').toLowerCase().replace(/[\s·.,()\-]/g, ''); }
 
@@ -1514,6 +1523,15 @@
 
     if (state.meta.url) refreshDetail(code);
     loadPhotos(code);
+    /* 📋 이 거래처 안전점검표 기록이 있으면 상세(성명·서명)를 미리 받아 둡니다 */
+    if (state.meta.url) {
+      var hasInsp = inspMerge().some(function (r) { return inspForCustomer(r, c); });
+      if (hasInsp) {
+        loadInspFull(false).then(function () {
+          if (String(state.detailCode) === String(code) && $('#detailSheet').classList.contains('open')) renderDetailInsp(code);
+        }).catch(function () { /* 오프라인·실패 시 요약 목록만 */ });
+      }
+    }
   }
 
   /* 시트에서 이 거래처의 체크·거래를 다시 받아 상세를 다시 그립니다 */
@@ -1705,6 +1723,12 @@
     if (c.note) html += row('비고', c.note);
     html += row('거래처코드', c.code);
     html += '</div></div>';
+
+    /* 📋 안전점검표 기록 — 이 거래처에 작성된 점검표 (누르면 상세 확인, v1.4.27) */
+    var custInsp = inspMerge().filter(function (r) { return inspForCustomer(r, c); });
+    html += '<div class="block" id="detailInspBlock"><div class="block-title">📋 안전점검표 기록 ' +
+      '<span class="right" id="detailInspCount">' + custInsp.length + '건</span></div>' +
+      '<div id="detailInspList">' + detailInspListHtml(custInsp) + '</div></div>';
 
     // 화면 맨 하단 — 거래를 그만둔 곳을 정리하는 자리
     if (!stopped) {
@@ -2139,6 +2163,9 @@
       return Promise.resolve();
     }
     if (!force && state.inspAt && (Date.now() - state.inspAt) < 6 * 3600 * 1000 && Object.keys(state.insp).length) {
+      if ((!state.inspRows || !state.inspRows.length) && cached && cached.rows) {
+        state.inspRows = cached.rows.map(normalizeInspSummary).filter(function (r) { return r.code || r.name; });
+      }
       return Promise.resolve();
     }
     return apiGet('action=inspectionSummary').then(function (d) {
@@ -2174,15 +2201,512 @@
     state.insp = map;
     state.inspCount = count;
     state.inspAt = at || Date.now();
+    state.inspRows = (rows || []).map(normalizeInspSummary).filter(function (r) { return r.code || r.name; });
     try { localStorage.setItem('swgas.insp.v1', JSON.stringify({ at: state.inspAt, rows: rows })); } catch (e) {}
     save();
     if (!quiet) {
       renderList();
+      if (state.tab === 'log') renderLog();
       if (state.detailCode && $('#detailSheet').classList.contains('open')) {
         var c = findCustomer(state.detailCode);
         if (c) renderDetail(c, null);
       }
     }
+  }
+
+  /* ── 📋 안전점검표 기록 조회 (v1.4.27) ──────────────────────────
+     inspectionSummary(요약 목록) + 이 폰에 저장된 inspection/inspection.js 기록
+     (localStorage swgas.inspect.v1)을 합쳐 보여 주고, 한 건을 누르면
+     action=getInspections&limit=100 상세(점검 JSON·서명 이미지)를 받아 보여 줍니다. */
+
+  var INSP_LOCAL_KEY = 'swgas.inspect.v1';   // inspection/inspection.js 의 STORE_KEY 와 같은 키
+  var INSP_FULL_LIMIT = 100;
+  var INSP_FULL_TTL = 5 * 60 * 1000;
+
+  /* 점검결과 항목 가~파 13개 — 서식 원문 요약 (inspection/inspection.js ITEMS 와 같은 코드) */
+  var INSP_ITEMS = [
+    { code: '가', short: '가스계량기~연소기 접속부 누출·압력측정' },
+    { code: '나', short: '가스용품 검사품(합격·KS) 표시' },
+    { code: '다', short: '퓨즈콕·안전장치 설치' },
+    { code: '라', short: '호스 T형 금지 · 호스밴드 접속' },
+    { code: '마', short: '목욕탕·화장실 보일러 설치 금지' },
+    { code: '바', short: '전용보일러실 설치' },
+    { code: '사', short: '배기통 성능인증 제품' },
+    { code: '아', short: '배기통 이탈 여부' },
+    { code: '자', short: '용기 옥내 설치(보관)' },
+    { code: '차', short: '배관 재질 적합(강관·동관·금속플렉시블호스)' },
+    { code: '카', short: '일산화탄소 경보기 설치' },
+    { code: '타', short: '그 밖에 가스사고 우려' },
+    { code: '파', short: '권장사용기간 경과' }
+  ];
+
+  /* 요약 행(inspectionSummary) · 전체 행(getInspections)을 같은 모양으로 맞춥니다 */
+  function normalizeInspSummary(r) {
+    r = r || {};
+    var date = isoFromAny(r.date || r.inspectDate || (r.savedAt ? String(r.savedAt).slice(0, 10) : ''));
+    return {
+      code: String(r.code != null ? r.code : '').trim(),
+      name: String(r.name || ''),
+      date: date,
+      savedAt: String(r.savedAt || ''),
+      supplierSigned: !!r.supplierSigned,
+      consumerSigned: !!r.consumerSigned,
+      local: false,
+      sheet: '',
+      record: null
+    };
+  }
+
+  function readLocalInspRecords() {
+    try {
+      var d = JSON.parse(localStorage.getItem(INSP_LOCAL_KEY) || '[]');
+      return Array.isArray(d) ? d : [];
+    } catch (e) { return []; }
+  }
+
+  function localInspRow(rec) {
+    rec = rec || {};
+    var sig = rec.sig || {};
+    return {
+      code: String(rec.code != null ? rec.code : '').trim(),
+      name: String(rec.name || ''),
+      date: isoFromAny(rec.inspectDate || (rec.savedAt ? String(rec.savedAt).slice(0, 10) : '')),
+      savedAt: String(rec.savedAt || ''),
+      supplierSigned: !!rec.supplierSigned || !!sig.sup,
+      consumerSigned: !!rec.consumerSigned || !!sig.cus,
+      local: true,
+      sheet: String(rec.sheet || ''),
+      record: rec
+    };
+  }
+
+  /* 시트 요약 목록 + 이 폰 저장분을 합쳐 최신순으로. 같은 날 같은 거래처면 시트 것을 씁니다 */
+  function inspMerge() {
+    var list = (state.inspRows || []).map(function (r) { return Object.assign({}, r); });
+    readLocalInspRecords().forEach(function (rec) {
+      var lr = localInspRow(rec);
+      if (!lr.code && !lr.name) return;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(lr.date)) return;
+      for (var j = 0; j < list.length; j++) {
+        if (String(list[j].date) !== lr.date) continue;
+        if (lr.code ? String(list[j].code) === lr.code : norm(list[j].name) === norm(lr.name)) {
+          list[j].localRecord = rec;      // 시트 상세에 서명이 없을 때 폰 획으로 대신 그리기
+          if (lr.supplierSigned) list[j].supplierSigned = true;
+          if (lr.consumerSigned) list[j].consumerSigned = true;
+          if (!list[j].name && lr.name) list[j].name = lr.name;
+          return;
+        }
+      }
+      list.push(lr);
+    });
+    list = list.filter(function (r) { return /^\d{4}-\d{2}-\d{2}$/.test(r.date) && (r.code || r.name); });
+    list.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
+    });
+    var map = {};
+    list.forEach(function (r, i) {
+      r.key = (r.local ? 'l:' : 's:') + r.code + '|' + r.name + '|' + r.date + '|' + r.savedAt + '|' + i;
+      if (!r.local && state.inspFull && state.inspFull.rows) r.full = inspFindFull(r, state.inspFull.rows);
+      map[r.key] = r;
+    });
+    state.inspMap = map;
+    return list;
+  }
+
+  function inspFindFull(row, rows) {
+    if (!rows || !rows.length) return null;
+    var wantDate = row.date || isoFromAny(row.inspectDate || '');
+    var wantCode = String(row.code || '').trim();
+    var wname = norm(row.name);
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r) continue;
+      var d = isoFromAny(r.inspectDate || r.date || '');
+      if (d !== wantDate) continue;
+      var c = String(r.code != null ? r.code : '').trim();
+      if (wantCode ? c === wantCode : norm(r.name) === wname) return r;
+    }
+    return null;
+  }
+
+  function inspForCustomer(r, c) {
+    if (!r || !c) return false;
+    if (r.code && String(r.code) === String(c.code)) return true;
+    return !!norm(r.name) && norm(r.name) === norm(c.name);
+  }
+
+  function inspPerson(r) {
+    if (!r) return '';
+    if (r.full && r.full.person) return String(r.full.person);
+    var lr = r.localRecord || (r.local ? r.record : null);
+    return (lr && lr.person) ? String(lr.person) : '';
+  }
+
+  function inspResultsOf(r) {
+    if (!r) return null;
+    if (r.full && r.full.results) return r.full.results;
+    if (r.localRecord && r.localRecord.results) return r.localRecord.results;
+    if (r.record && r.record.results) return r.record.results;
+    return null;
+  }
+
+  function inspBuCount(r) {
+    var res = inspResultsOf(r);
+    if (!res) return 0;
+    var n = 0;
+    Object.keys(res).forEach(function (k) { if (res[k] === '부') n++; });
+    return n;
+  }
+
+  /* getInspections 전체 상세 — 한 번 받아 두고 5분 동안 재사용 */
+  function loadInspFull(force) {
+    if (!force && state.inspFull && state.inspFull.rows && (Date.now() - state.inspFull.at) < INSP_FULL_TTL) {
+      return Promise.resolve(state.inspFull);
+    }
+    if (!state.meta.url) return Promise.reject(new Error('시트에 연결되어 있지 않습니다'));
+    return apiGet('action=getInspections&limit=' + INSP_FULL_LIMIT).then(function (d) {
+      if (!d || !d.ok || !d.rows) throw new Error((d && d.error) || '점검표를 불러오지 못했습니다');
+      state.inspFull = { at: Date.now(), rows: d.rows };
+      return state.inspFull;
+    });
+  }
+
+  function inspSignBadges(r) {
+    return '<span class="sig-tag' + (r.supplierSigned ? ' on' : '') + '">공급자 ' + (r.supplierSigned ? '✓' : '–') + '</span>' +
+      '<span class="sig-tag' + (r.consumerSigned ? ' on' : '') + '">소비자 ' + (r.consumerSigned ? '✓' : '–') + '</span>';
+  }
+
+  function inspLocalTag(r) {
+    if (!r.local) return '';
+    return '<span class="state-tag insp-local">' + (r.sheet === 'error' ? '전송 실패' : '폰 저장') + '</span>';
+  }
+
+  function inspLogItem(r) {
+    var bu = inspBuCount(r);
+    return '<div class="log-item insp-item" role="button" tabindex="0" data-insp-open="' + esc(r.key) + '">' +
+      '<div class="log-dot insp">📋</div>' +
+      '<div class="log-body">' +
+        '<div class="log-name">' + esc(r.name || '(이름 없음)') +
+          (r.code ? '<span class="badge general">' + esc(r.code) + '</span>' : '') +
+          (bu ? '<span class="badge bu">부 ' + bu + '</span>' : '') +
+        '</div>' +
+        '<div class="log-line">' + esc(fmtDateKo(r.date)) + ' 점검</div>' +
+        '<div class="insp-sigs">' + inspSignBadges(r) + inspLocalTag(r) + '</div>' +
+      '</div>' +
+      '<span class="insp-go">›</span>' +
+    '</div>';
+  }
+
+  function detailInspListHtml(rows) {
+    if (!rows.length) return '<div class="loading-line">작성된 안전점검표가 없습니다</div>';
+    var html = '<div class="insp-list">';
+    rows.forEach(function (r) {
+      var person = inspPerson(r);
+      var bu = inspBuCount(r);
+      html += '<button type="button" class="insp-row" data-insp-open="' + esc(r.key) + '">' +
+        '<span class="insp-row-main">' +
+          '<span class="insp-row-date">' + esc(fmtDateKo(r.date)) + '</span>' +
+          '<span class="insp-row-sub">' +
+            (person ? '<span>' + esc(person) + ' 님</span>' : '') +
+            (bu ? '<span class="bu-tag">부 ' + bu + '</span>' : '') +
+            inspLocalTag(r) +
+          '</span>' +
+        '</span>' +
+        '<span class="insp-row-sigs">' + inspSignBadges(r) + '</span>' +
+        '<span class="insp-go">›</span>' +
+      '</button>';
+    });
+    return html + '</div>';
+  }
+
+  function renderDetailInsp(code) {
+    var box = $('#detailInspList');
+    if (!box) return;
+    var c = findCustomer(code);
+    if (!c) return;
+    var rows = inspMerge().filter(function (r) { return inspForCustomer(r, c); });
+    box.innerHTML = detailInspListHtml(rows);
+    var cnt = $('#detailInspCount');
+    if (cnt) cnt.textContent = rows.length + '건';
+  }
+
+  /* 서명 획(signature_pad toData())을 그림으로 — 시트에 이미지를 올리기 전 폰 저장분용 */
+  function strokesToDataURL(groups) {
+    try {
+      if (!groups || !groups.length) return '';
+      var pts = [];
+      groups.forEach(function (g) {
+        (g && g.points || []).forEach(function (p) { if (p && isFinite(p.x) && isFinite(p.y)) pts.push(p); });
+      });
+      if (!pts.length) return '';
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      pts.forEach(function (p) {
+        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+      });
+      if (maxX - minX < 1 && maxY - minY < 1) return '';
+      var W = 520, H = 170, pad = 16;
+      var c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      var ctx = c.getContext && c.getContext('2d');
+      if (!ctx) return '';
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#111111'; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      var s = Math.min((W - pad * 2) / Math.max(1, maxX - minX), (H - pad * 2) / Math.max(1, maxY - minY));
+      var ox = pad + ((W - pad * 2) - (maxX - minX) * s) / 2;
+      var oy = pad + ((H - pad * 2) - (maxY - minY) * s) / 2;
+      groups.forEach(function (g) {
+        var ps = (g && g.points) || [];
+        if (!ps.length) return;
+        var xy = ps.map(function (p) { return { x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s }; });
+        ctx.beginPath();
+        ctx.moveTo(xy[0].x, xy[0].y);
+        if (xy.length === 1) {
+          ctx.lineTo(xy[0].x + 0.1, xy[0].y + 0.1);
+        } else {
+          for (var i = 1; i < xy.length - 1; i++) {
+            ctx.quadraticCurveTo(xy[i].x, xy[i].y, (xy[i].x + xy[i + 1].x) / 2, (xy[i].y + xy[i + 1].y) / 2);
+          }
+          ctx.lineTo(xy[xy.length - 1].x, xy[xy.length - 1].y);
+        }
+        ctx.stroke();
+      });
+      return c.toDataURL('image/png');
+    } catch (e) { return ''; }
+  }
+
+  function inspSigUrl(rec, which) {
+    if (!rec) return '';
+    var direct = which === 'sup' ? rec.supSig : rec.cusSig;
+    if (direct && /^data:image\//.test(String(direct))) return String(direct);
+    if (rec.sig && rec.sig[which]) return strokesToDataURL(rec.sig[which]);
+    return '';
+  }
+
+  function inspInfoRow(k, v) {
+    return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
+  }
+
+  /* 시설현황 JSON을 사람이 읽는 줄로 */
+  function inspFacilityHtml(f) {
+    if (typeof f === 'string') { try { f = JSON.parse(f); } catch (e) { f = null; } }
+    if (!f || typeof f !== 'object' || !Object.keys(f).length) {
+      return '<div class="loading-line">시설현황 기록이 없습니다</div>';
+    }
+    function val(path) {
+      var cur = f, parts = path.split('.');
+      for (var i = 0; i < parts.length; i++) {
+        if (cur == null) return '';
+        cur = cur[parts[i]];
+      }
+      return cur == null ? '' : String(cur).trim();
+    }
+    function clean(arr) { return arr.filter(function (x) { return x && x.v; }); }
+    var groups = [];
+    var pipe = clean([
+      { k: '강관', v: [val('pipe.steelA') ? val('pipe.steelA') + 'A' : '', val('pipe.steelM') ? val('pipe.steelM') + 'm' : ''].filter(Boolean).join(' · ') },
+      { k: '동관', v: [val('pipe.cuA') ? val('pipe.cuA') + 'A' : '', val('pipe.cuM') ? val('pipe.cuM') + 'm' : ''].filter(Boolean).join(' · ') },
+      { k: '호스', v: val('pipe.hoseM') ? val('pipe.hoseM') + 'm' : '' },
+      { k: '그 밖의 사항' + (val('pipe.etcName') ? '(' + val('pipe.etcName') + ')' : ''),
+        v: [val('pipe.etcA') ? val('pipe.etcA') + 'A' : '', val('pipe.etcM') ? val('pipe.etcM') + 'm' : ''].filter(Boolean).join(' · ') }
+    ]);
+    if (pipe.length) groups.push({ title: '배관', rows: pipe });
+
+    var valve = clean([
+      { k: '볼밸브', v: val('valve.ball') ? val('valve.ball') + '개' : '' },
+      { k: '퓨즈콕', v: val('valve.fuse') ? val('valve.fuse') + '개' : '' },
+      { k: '호스콕', v: val('valve.hose') ? val('valve.hose') + '개' : '' },
+      { k: '그 밖의 사항' + (val('valve.etcName') ? '(' + val('valve.etcName') + ')' : ''), v: val('valve.etc') ? val('valve.etc') + '개' : '' }
+    ]);
+    if (valve.length) groups.push({ title: '중간밸브', rows: valve });
+
+    if (val('etc')) groups.push({ title: '그 밖의 사항', rows: [{ k: '내용', v: val('etc') }] });
+
+    var boil = [];
+    if (val('boiler.type')) boil.push({ k: '형식', v: val('boiler.type') });
+    if (val('boiler.place')) boil.push({ k: '위치', v: val('boiler.place') });
+    if (val('boiler.gas')) boil.push({ k: '가스소비량', v: /^[0-9.]+$/.test(val('boiler.gas')) ? val('boiler.gas') + ' kg/h' : val('boiler.gas') });
+    if (val('boiler.by')) boil.push({ k: '시공자', v: val('boiler.by') });
+    var heat = [];
+    if (val('heater.type')) heat.push({ k: '형식', v: val('heater.type') });
+    if (val('heater.place')) heat.push({ k: '위치', v: val('heater.place') });
+    if (val('heater.gas')) heat.push({ k: '가스소비량', v: /^[0-9.]+$/.test(val('heater.gas')) ? val('heater.gas') + ' kg/h' : val('heater.gas') });
+    if (val('heater.by')) heat.push({ k: '시공자', v: val('heater.by') });
+
+    var burn = clean([
+      { k: '2구 레인지', v: val('range.two') ? val('range.two') + '개' : '' },
+      { k: '3구 레인지', v: val('range.three') ? val('range.three') + '개' : '' },
+      { k: '오븐레인지', v: val('range.oven') ? val('range.oven') + '개' : '' },
+      { k: '그 밖의 사항' + (val('range.etcName') ? '(' + val('range.etcName') + ')' : ''), v: val('range.etc') ? val('range.etc') + '개' : '' }
+    ]);
+    if (burn.length || boil.length || heat.length || val('burnerEtc')) {
+      var cRows = burn.slice();
+      if (boil.length) cRows.push({ k: '보일러', v: boil.map(function (x) { return x.k + ' ' + x.v; }).join(' · ') });
+      if (heat.length) cRows.push({ k: '온수기', v: heat.map(function (x) { return x.k + ' ' + x.v; }).join(' · ') });
+      if (val('burnerEtc')) cRows.push({ k: '그 밖의 사항', v: val('burnerEtc') });
+      groups.push({ title: '연소기', rows: cRows });
+    }
+
+    var known = { pipe: 1, valve: 1, etc: 1, range: 1, boiler: 1, heater: 1, burnerEtc: 1 };
+    var extra = [];
+    Object.keys(f).forEach(function (k) {
+      if (known[k]) return;
+      var v = f[k];
+      if (v == null || v === '' || (typeof v === 'object' && !Object.keys(v).length)) return;
+      extra.push({ k: k, v: typeof v === 'object' ? JSON.stringify(v) : String(v) });
+    });
+    if (extra.length) groups.push({ title: '기타', rows: extra });
+    if (!groups.length) return '<div class="loading-line">시설현황 기록이 없습니다</div>';
+
+    var h = '<div class="fac-list">';
+    groups.forEach(function (g) {
+      h += '<div class="fac-group"><div class="fac-gtitle">' + esc(g.title) + '</div><div class="info-list">';
+      g.rows.forEach(function (r) {
+        h += '<div class="row"><span class="k">' + esc(r.k) + '</span><span class="v">' + esc(r.v) + '</span></div>';
+      });
+      h += '</div></div>';
+    });
+    return h + '</div>';
+  }
+
+  function inspSigBox(label, src, has) {
+    return '<div class="sig-box"><div class="sig-label">' + esc(label) + '</div>' +
+      (src ? '<img class="sig-img" src="' + esc(src) + '" alt="' + esc(label) + '">'
+        : '<div class="sig-none">' + (has ? '서명 이미지 없음' : '서명 없음') + '</div>') +
+      '</div>';
+  }
+
+  function renderInspDetail(row, rec, opts) {
+    opts = opts || {};
+    var box = $('#inspBody');
+    if (!box) return;
+    if (!rec) {
+      box.innerHTML = '<div class="insp-err"><p>' + esc(opts.error || '점검표를 불러오지 못했습니다') + '</p>' +
+        '<button type="button" class="btn" id="inspRetry">다시 불러오기</button></div>';
+      var rt = $('#inspRetry');
+      if (rt) rt.onclick = function () { openInsp(row); };
+      return;
+    }
+
+    var date = isoFromAny(rec.inspectDate || rec.date || row.date || '');
+    var code = String(rec.code || row.code || '').trim();
+    var results = rec.results || {};
+    var jeok = 0, bu = 0;
+    INSP_ITEMS.forEach(function (it) {
+      var v = results[it.code];
+      if (v === '적') jeok++; else if (v === '부') bu++;
+    });
+    var sigSup = inspSigUrl(rec, 'sup') || (row.localRecord ? inspSigUrl(row.localRecord, 'sup') : '');
+    var sigCus = inspSigUrl(rec, 'cus') || (row.localRecord ? inspSigUrl(row.localRecord, 'cus') : '');
+    var hasSup = !!rec.supplierSigned || !!sigSup;
+    var hasCus = !!rec.consumerSigned || !!sigCus;
+
+    $('#inspTitle').textContent = rec.name || row.name || '안전점검표';
+    $('#inspSub').textContent = (date ? fmtDateKo(date) : '') + (code ? ' · 코드 ' + code : '');
+
+    var html = '';
+    html += '<div class="detail-badges insp-badges">' +
+      (bu ? '<span class="badge bu">부 ' + bu + '건</span>' : '<span class="badge insp">적 ' + jeok + ' · 부 없음</span>') +
+      '<span class="badge ' + (hasSup ? 'insp' : 'general') + '">공급자 서명 ' + (hasSup ? '있음' : '없음') + '</span>' +
+      '<span class="badge ' + (hasCus ? 'insp' : 'general') + '">소비자 서명 ' + (hasCus ? '있음' : '없음') + '</span>' +
+      (row.local ? '<span class="badge general">폰 저장' + (row.sheet === 'error' ? ' · 전송 실패' : '') + '</span>' : '') +
+      '</div>';
+    if (opts.localOnly) {
+      html += '<div class="insp-note">폰에 저장된 점검표입니다. 아직 시트로 보내지 않았거나 전송에 실패한 기록입니다.</div>';
+    }
+    if (opts.sheetFail) {
+      html += '<div class="insp-note warn">시트에서 불러오지 못해 폰에 저장된 내용을 보여 줍니다.</div>';
+    }
+
+    html += '<div class="block"><div class="block-title">기본 정보</div><div class="info-list">' +
+      inspInfoRow('점검연월일', esc(date ? fmtDateKo(date) + ' (' + weekdayKo(date) + ')' : '—')) +
+      inspInfoRow('거래처명', esc(rec.name || row.name || '—') + (code ? ' <span class="muted">(' + esc(code) + ')</span>' : '')) +
+      inspInfoRow('주소', rec.address ? esc(rec.address) : '<span class="muted">없음</span>') +
+      inspInfoRow('전화번호', rec.phone ? esc(rec.phone) : '<span class="muted">없음</span>') +
+      inspInfoRow('성명', rec.person ? esc(rec.person) : '<span class="muted">없음</span>') +
+      (rec.savedAt ? inspInfoRow('저장일시', esc(String(rec.savedAt).replace('T', ' '))) : '') +
+      '</div></div>';
+
+    html += '<div class="block"><div class="block-title">1. 시설현황</div>' + inspFacilityHtml(rec.facility) + '</div>';
+
+    html += '<div class="block"><div class="block-title">2. 점검결과 <span class="right">적 ' + jeok + ' · 부 ' + bu + '</span></div><div class="res-list">';
+    INSP_ITEMS.forEach(function (it) {
+      var v = results[it.code] || '';
+      var cls = v === '부' ? 'bad' : (v === '적' ? 'good' : 'na');
+      var label = v === '부' ? '부' : (v === '적' ? '적' : '해당없음');
+      html += '<div class="res-row' + (v === '부' ? ' bu' : '') + '">' +
+        '<span class="res-code">' + esc(it.code) + '</span>' +
+        '<span class="res-name">' + esc(it.short) + '</span>' +
+        '<span class="res-v ' + cls + '">' + esc(label) + '</span>' +
+        '</div>';
+    });
+    Object.keys(results).forEach(function (k) {
+      if (INSP_ITEMS.some(function (it) { return it.code === k; })) return;
+      var v = results[k] || '';
+      if (!v) return;
+      var cls2 = v === '부' ? 'bad' : (v === '적' ? 'good' : 'na');
+      html += '<div class="res-row' + (v === '부' ? ' bu' : '') + '">' +
+        '<span class="res-code">' + esc(k) + '</span>' +
+        '<span class="res-name">기타 항목</span>' +
+        '<span class="res-v ' + cls2 + '">' + esc(v) + '</span>' +
+        '</div>';
+    });
+    html += '</div></div>';
+
+    html += '<div class="block"><div class="block-title">3. 개선·교체 · 비고</div><div class="info-list">' +
+      inspInfoRow('개선통지사항', rec.improve ? escBr(rec.improve) : '<span class="muted">없음</span>') +
+      inspInfoRow('교체권장사항', rec.replace ? escBr(rec.replace) : '<span class="muted">없음</span>') +
+      inspInfoRow('비고', rec.memo ? escBr(rec.memo) : '<span class="muted">없음</span>') +
+      '</div></div>';
+
+    html += '<div class="block"><div class="block-title">서명</div><div class="sig-grid">' +
+      inspSigBox('공급자 서명', sigSup, hasSup) +
+      inspSigBox('소비자 서명', sigCus, hasCus) +
+      '</div></div>';
+
+    box.innerHTML = html;
+  }
+
+  function openInspByKey(key) {
+    var row = (state.inspMap || {})[key];
+    if (!row) { inspMerge(); row = (state.inspMap || {})[key]; }
+    if (row) openInsp(row);
+  }
+
+  function openInsp(row) {
+    state.inspOpen = row.key;
+    var localRec = row.local ? row.record : (row.localRecord || null);
+    $('#inspTitle').textContent = row.name || '안전점검표';
+    $('#inspSub').textContent = (row.date ? fmtDateKo(row.date) : '') + (row.code ? ' · 코드 ' + row.code : '');
+    var nl = $('#inspNew');
+    if (nl) {
+      if (row.code) { nl.href = 'inspection/?code=' + encodeURIComponent(row.code); nl.hidden = false; }
+      else { nl.hidden = true; }
+    }
+    $('#inspBody').innerHTML = '<div class="loading-line">불러오는 중…</div>';
+    openSheet('#inspSheet');
+
+    if (localRec) renderInspDetail(row, localRec, { localOnly: !!row.local });
+
+    if (!state.meta.url) {
+      if (!localRec) renderInspDetail(row, null, { error: '시트에 연결되어 있지 않아 점검표를 불러올 수 없습니다' });
+      return;
+    }
+    loadInspFull(false).then(function (full) {
+      if (state.inspOpen !== row.key) return;
+      var m = inspFindFull(row, full.rows);
+      if (m) {
+        renderInspDetail(row, m, {});
+        if (state.detailCode && $('#detailSheet').classList.contains('open')) renderDetailInsp(state.detailCode);
+      } else if (!localRec) {
+        renderInspDetail(row, null, { error: '시트의 최근 ' + INSP_FULL_LIMIT + '건 안에서 이 점검표를 찾지 못했습니다' });
+      }
+    }).catch(function (err) {
+      if (state.inspOpen !== row.key) return;
+      if (localRec) renderInspDetail(row, localRec, { localOnly: true, sheetFail: true });
+      else renderInspDetail(row, null, { error: (err && err.message && err.message !== '시트에 연결되어 있지 않습니다' ? err.message : '시트에서 점검표를 불러오지 못했습니다') });
+    });
   }
 
   /* ── 🗓️ 오늘 들를 만한 곳 (잔량 부족 · 작년 이맘때) ─────────── */
@@ -2566,9 +3090,15 @@
     bubble.textContent = pending;
     bubble.classList.toggle('hidden', pending === 0);
 
+    var f = state.logFilter || 'all';
+    var inspRows = inspMerge();
+    $$('#logChips .qchip').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-logfilter') === f ? 'true' : 'false');
+    });
+
     var html = '';
 
-    if (pending) {
+    if ((f === 'all' || f === 'check') && pending) {
       html += '<div class="day-group"><div class="day-label"><span>시트로 올릴 기록</span><span class="line"></span></div>';
       state.outbox.filter(function (o) { return o.status === 'pending'; }).slice().reverse().forEach(function (o) {
         var p = o.payload || {};
@@ -2585,8 +3115,21 @@
       html += '</div>';
     }
 
+    if (f === 'all' || f === 'insp') {
+      html += '<div class="day-group"><div class="day-label"><span>📋 안전점검표 기록</span><span class="line"></span><span>' + inspRows.length + '건</span></div>';
+      if (inspRows.length) {
+        inspRows.forEach(function (r) { html += inspLogItem(r); });
+      } else if (f === 'insp') {
+        html += '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></div>' +
+          '<h3>아직 작성된 안전점검표가 없습니다</h3><p>거래처 상세의 <b>📋 안전점검표 작성</b>을 누르면<br>현장에서 점검표를 작성해 저장할 수 있습니다.</p></div>';
+      } else {
+        html += '<div class="insp-empty">아직 작성된 안전점검표가 없습니다</div>';
+      }
+      html += '</div>';
+    }
+
     var cols = state.collections.slice(0, 30);
-    if (cols.length) {
+    if ((f === 'all' || f === 'collect') && cols.length) {
       html += '<div class="day-group"><div class="day-label"><span>수금 기록</span><span class="line"></span><span>' + cols.length + '건</span></div>';
       cols.forEach(function (x) {
         html += '<div class="log-item" data-code="' + esc(x.code) + '">' +
@@ -2600,17 +3143,22 @@
         '</div>';
       });
       html += '</div>';
+    } else if (f === 'collect' && !cols.length) {
+      html += '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 8h8a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h8"/></svg></div>' +
+        '<h3>아직 수금 기록이 없습니다</h3><p>거래처 상세에서 <b>💰 수금 기록</b>을 누르면<br>여기에 쌓입니다.</p></div>';
     }
 
     var groups = {};
-    state.checks.slice(0, 120).forEach(function (c) {
-      var d = isoFromAny(c.date || '');
-      if (!groups[d]) groups[d] = [];
-      groups[d].push(c);
-    });
+    if (f === 'all' || f === 'check') {
+      state.checks.slice(0, 120).forEach(function (c) {
+        var d = isoFromAny(c.date || '');
+        if (!groups[d]) groups[d] = [];
+        groups[d].push(c);
+      });
+    }
     var dates = Object.keys(groups).sort().reverse();
 
-    if (!dates.length) {
+    if ((f === 'all' || f === 'check') && !dates.length) {
       html += '<div class="empty"><div class="empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></div>' +
         '<h3>아직 체크 기록이 없습니다</h3><p>거래처 카드에서 <b>체크 기록</b>을 누르면<br>현장에서 바로 남길 수 있습니다.</p></div>';
     }
@@ -2642,7 +3190,7 @@
     });
 
     $('#logList').innerHTML = html;
-    $('#logSub').textContent = '체크 ' + state.checks.length + '건 · 수금 ' + state.collections.length + '건 · 최근 순';
+    $('#logSub').textContent = '체크 ' + state.checks.length + '건 · 수금 ' + state.collections.length + '건 · 안전점검 ' + inspRows.length + '건 · 최근 순';
   }
 
   /* ------------------------------ 방문 기록 탭 ------------------------------ */
@@ -3166,6 +3714,7 @@
     sheetZ = 60;
     $('#scrim').classList.remove('open');
     document.body.style.overflow = '';
+    state.inspOpen = null;
   }
 
   /* ------------------------------ 토스트 ------------------------------ */
@@ -3408,6 +3957,9 @@
 
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
+    // 📋 안전점검표 기록 확인 시트
+    $('#inspClose').addEventListener('click', function () { state.inspOpen = null; closeSheet('#inspSheet'); });
+    $('#inspCloseBtn').addEventListener('click', function () { state.inspOpen = null; closeSheet('#inspSheet'); });
 
     /* 📷 사진 — 고르기·올리기·크게 보기·지우기 */
     $('#photoFile').addEventListener('change', function () {
@@ -3450,6 +4002,8 @@
 
     // ✏️ 체크 기록 수정·삭제 (기록 목록·방문 목록·상세 어디서든)
     document.addEventListener('click', function (e) {
+      var io = e.target.closest('[data-insp-open]');
+      if (io) { e.preventDefault(); openInspByKey(io.getAttribute('data-insp-open')); return; }
       var ed = e.target.closest('[data-ck-edit]');
       if (ed) { e.preventDefault(); openEditCheck(ckByKey(ed.getAttribute('data-ck-edit'))); return; }
       var dl = e.target.closest('[data-ck-del]');
@@ -3506,7 +4060,14 @@
     });
 
     // 기록 탭에서 항목 누르면 상세
+    $('#logChips').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-logfilter]');
+      if (!b) return;
+      state.logFilter = b.getAttribute('data-logfilter') || 'all';
+      renderLog();
+    });
     $('#logList').addEventListener('click', function (e) {
+      if (e.target.closest('[data-insp-open]')) return;   // 안전점검표는 문서 공통 처리
       if (e.target.closest('[data-ck-edit],[data-ck-del],[data-col-edit]')) return;
       var item = e.target.closest('.log-item');
       if (item && item.getAttribute('data-code')) openDetail(item.getAttribute('data-code'));
@@ -3594,6 +4155,11 @@
     // 뒤로가기/ESC
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeAllSheets();
+      if (e.key === 'Enter' || e.key === ' ') {
+        var t = e.target;
+        var io = t && t.closest ? t.closest('.insp-item[data-insp-open]') : null;
+        if (io) { e.preventDefault(); openInspByKey(io.getAttribute('data-insp-open')); }
+      }
     });
 
     // 네트워크 복귀

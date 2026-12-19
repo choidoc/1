@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.26">
+<link rel="stylesheet" href="styles.css?v=1.4.27">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -120,6 +120,12 @@
       <div class="stat"><div class="k">오늘 수금</div><div class="v"><span id="statCollect">0</span><small>원</small></div></div>
       <div class="stat"><div class="k">동기화 대기</div><div class="v"><span id="statPending">0</span><small>건</small></div></div>
     </div>
+    <div class="log-chips" id="logChips" role="group" aria-label="기록 종류">
+      <button type="button" class="qchip" data-logfilter="all" aria-pressed="true">전체</button>
+      <button type="button" class="qchip" data-logfilter="check" aria-pressed="false">체크</button>
+      <button type="button" class="qchip" data-logfilter="collect" aria-pressed="false">수금</button>
+      <button type="button" class="qchip" data-logfilter="insp" aria-pressed="false">📋 안전점검</button>
+    </div>
     <div id="logList"></div>
   </main>
 
@@ -228,7 +234,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.26</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.27</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v"><a href="https://docs.google.com/spreadsheets/d/1fLMAB5C1VDddzfP0xMDnDi-Bajot3XWNg4f9h0ivHZg/edit" target="_blank" rel="noopener" style="color:#0b57d0;font-weight:800">서원가스_거래처_장부</a></span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -484,6 +490,25 @@
   <div class="sheet-body" id="unpaidBody"></div>
 </section>
 
+<!-- 📋 안전점검표 기록 확인 — 기록 탭·거래처 상세의 점검표 줄을 누르면 열립니다 (v1.4.27) -->
+<section class="sheet tall" id="inspSheet" role="dialog" aria-modal="true" aria-labelledby="inspTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="inspTitle">안전점검표</h2>
+      <div class="s" id="inspSub"></div>
+    </div>
+    <button class="close-x" id="inspClose" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body" id="inspBody"></div>
+  <div class="sheet-foot">
+    <button class="btn" id="inspCloseBtn" type="button">닫기</button>
+    <a class="btn primary insp-new" id="inspNew" href="#">📋 새 점검표 작성</a>
+  </div>
+</section>
+
 <!-- 🚫 거래중지 확인 -->
 <section class="sheet" id="stopSheet" role="dialog" aria-modal="true" aria-labelledby="stopTitle">
   <div class="sheet-grip"></div>
@@ -685,7 +710,7 @@
   </div>
 </div>
 
-<script src="invoice.js?v=1.4.26"></script>
-<script src="app.js?v=1.4.26"></script>
+<script src="invoice.js?v=1.4.27"></script>
+<script src="app.js?v=1.4.27"></script>
 </body>
 </html>
