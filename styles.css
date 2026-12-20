@@ -2420,6 +2420,77 @@ button {
 .due-swipe-wrap.swipe-left .due-swipe-lab.right { opacity: 1; }
 .due-swipe-wrap.swipe-right .due-swipe-lab.left { opacity: 1; }
 
+/* ═══════════════ v1.4.36 — 🗓️ 방문 탭 '방문 추천' 스와이프 삭제 ═══════════════ */
+
+/* 각 추천 행을 좌우로 밀면 빨간 배경('이번 달 숨기기')이 드러나고, 임계값을 넘겨 놓으면 이번 달 동안 숨김
+   (거래처 탭 '방문 추천'과 같은 dueHidden 을 쓰고, 되살리기 토스트도 같은 흐름) */
+#visitSuggest .sug-swipe-wrap {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);   /* 빨간색은 안쪽 .sug-swipe-bg 가 맡는다 — 모서리 가장자리에 빨간 실 오는 것 방지 */
+  touch-action: pan-y;
+}
+.sug-swipe-wrap .sug-item {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  border-radius: 0;            /* 둥근 모서리는 .sug-swipe-wrap 의 overflow:hidden 이 자른다 (빨간 배경 새어 나옴 방지) */
+  will-change: transform;
+}
+.sug-swipe-wrap .sug-item:active { border-radius: 0; }
+.sug-swipe-wrap.swiping .sug-item { transition: none !important; }
+.sug-swipe-wrap.swiping { -webkit-user-select: none; user-select: none; }
+.sug-swipe-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  pointer-events: none;
+  opacity: 0;                  /* 평소에는 숨김 — 모서리 가장자리에 빨간 빛이 비치는 것 방지 */
+  transition: opacity .08s;
+}
+.sug-swipe-wrap.swiping .sug-swipe-bg { opacity: 1; }
+.sug-swipe-lab { opacity: 0; transition: opacity .1s; white-space: nowrap; }
+.sug-swipe-wrap.swipe-left .sug-swipe-lab.right { opacity: 1; }
+.sug-swipe-wrap.swipe-right .sug-swipe-lab.left { opacity: 1; }
+
+/* 모두 숨겼을 때 안내와 모두 되살리기 */
+.suggest-empty {
+  padding: 10px 2px 4px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.5;
+}
+.suggest-empty small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.suggest-restore {
+  margin-top: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--brand);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 /* ═══════════════ v1.4.30 — 💰 미수금 컴팩트 카드 ═══════════════ */
 
 /* '미수금' 필터에서도 거래처명·미수금 금액·마지막 날짜·주소만 — 카드 레이아웃은 card-due를 그대로 씀 (스와이프 랩 없이 단독 카드) */

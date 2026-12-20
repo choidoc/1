@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.35';
+  var VERSION = '1.4.36';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -56,7 +56,7 @@
       plan: {},                // 🚚 날짜별 '오늘 일정' [YYYY-MM-DD]: [코드…]
       callsHandled: {},        // 📞 처리 표시한 전화 기록 (키 → 시각)
       callHidden: {},          // 📞 앱에서 지운(숨긴) 전화 기록 (키 → 지운 시각) — v1.4.28
-      dueHidden: {}            // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32
+      dueHidden: {}            // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32 · v1.4.36 방문 탭 추천과 공유
     },
     calls: [],                 // 📞 전화 기록 (Code.gs 1.3.8 calls)
     callsAt: 0,
@@ -889,7 +889,18 @@
     Object.keys(h).forEach(function (k) { if (h[k] !== cur) delete h[k]; });
   }
 
-  function refreshDueViews() { renderChips(); renderList(); }
+  /* v1.4.36 — 방문 탭 '방문 추천' 목록(renderSuggest)도 같은 dueHidden 을 쓰므로 함께 다시 그린다 */
+  function refreshDueViews() { renderChips(); renderList(); renderSuggest(); }
+
+  function restoreAllDueHidden() {
+    var h = state.meta && state.meta.dueHidden;
+    if (!h || typeof h !== 'object') return;
+    var cur = currentMonthKey();
+    Object.keys(h).forEach(function (k) { if (h[k] === cur) delete h[k]; });
+    save();
+    refreshDueViews();
+    toast('이번 달 숨긴 방문 추천을 모두 되살렸습니다', 'ok');
+  }
 
   function hideDueCustomer(code) {
     var key = String(code);
@@ -922,9 +933,10 @@
   var swipeLastTouchAt = 0;
 
   function swipeStart(el, x, y, touch) {
-    var wrap = el && el.closest ? el.closest('.due-swipe-wrap') : null;
+    /* v1.4.36 — 거래처 탭 방문 추천(.due-swipe-wrap/.card-due)과 방문 탭 방문 추천(.sug-swipe-wrap/.sug-item) 모두 같은 스와이프 로직 */
+    var wrap = el && el.closest ? el.closest('.due-swipe-wrap, .sug-swipe-wrap') : null;
     if (!wrap || !wrap.parentNode) return;
-    var card = wrap.querySelector('.card-due');
+    var card = wrap.querySelector('.card-due, .sug-item');
     if (!card) return;
     if (sw && sw.wrap !== wrap) swipeReset(sw);
     sw = { wrap: wrap, card: card, code: wrap.getAttribute('data-code'), x0: x, y0: y, dx: 0, w: wrap.getBoundingClientRect().width || 320, dir: null, touch: !!touch, moved: false };
@@ -1033,6 +1045,28 @@
     });
     document.addEventListener('mouseup', function () {
       if (sw && !sw.touch) swipeEnd();
+    });
+
+    /* 🗓️ v1.4.36 — 방문 탭 '방문 추천' 행 스와이프 삭제 (거래처 탭 방문 추천과 dueHidden·되살리기 토스트 공유) */
+    var sug = $('#visitSuggest');
+    if (!sug) return;
+    sug.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) return;
+      swipeLastTouchAt = Date.now();
+      swipeStart(e.target, e.touches[0].clientX, e.touches[0].clientY, true);
+    }, { passive: true });
+    sug.addEventListener('touchmove', function (e) {
+      if (!sw || !sw.touch) return;
+      if (e.touches.length !== 1) { swipeCancel(); return; }
+      swipeMove(e.touches[0].clientX, e.touches[0].clientY, e);
+    }, { passive: false });
+    sug.addEventListener('touchend', function () { if (sw && sw.touch) swipeEnd(); }, { passive: true });
+    sug.addEventListener('touchcancel', function () { if (sw && sw.touch) swipeCancel(); }, { passive: true });
+    sug.addEventListener('mousedown', function (e) {
+      if (e.button !== 0) return;
+      if (Date.now() - swipeLastTouchAt < 800) return;
+      swipeStart(e.target, e.clientX, e.clientY, false);
+      if (sw) e.preventDefault();
     });
   }
 
@@ -3604,7 +3638,7 @@
     });
   }
 
-  /* ── 🗓️ 오늘 들를 만한 곳 (잔량 부족 · 작년 이맘때) ─────────── */
+  /* ── 🗓️ 방문 추천 (방문 탭 · 잔량 부족 · 작년 이맘때) ─────────── */
 
   var LOW_LEVEL = 25;      // 이 이하로 남았으면 들를 때
   var RECENT_DAYS = 21;    // 작년 이맘때 곳은 이 안에 다녀왔으면 뺀다
@@ -3706,8 +3740,8 @@
   function renderSuggest() {
     var box = $('#visitSuggest');
     if (!box) return;
-    var items, counts;
-    if (state.sugServer && state.sug) {
+    var items, counts, server = !!(state.sugServer && state.sug);
+    if (server) {
       items = state.sug.map(function (x) {
         return { code: String(x.c), name: x.n, kind: x.k, low: x.lv !== '' && x.lv != null, level: x.lv,
                  lastYear: x.ly || '', days: x.d, lastCheck: x.lc || '' };
@@ -3720,17 +3754,53 @@
         lastYear: items.filter(function (i) { return i.lastYear; }).length
       };
     }
+    /* 🗓️ v1.4.36 — 이번 달 스와이프로 숨긴 곳은 방문 탭 '방문 추천'에서도 빼고, 요약 숫자·더 보기 숫자도 남은 곳만 센다.
+       거래처 탭 '방문 추천'과 같은 state.meta.dueHidden 을 쓰므로 한쪽에서 숨기면 양쪽에서 함께 빠진다. */
+    var totalBefore = items.length;
+    var hiddenLow = 0, hiddenYear = 0;
+    if (totalBefore) {
+      items = items.filter(function (i) {
+        if (!isDueHidden(i.code)) return true;
+        if (i.low) hiddenLow++;
+        if (i.lastYear) hiddenYear++;
+        return false;
+      });
+    }
+    if (totalBefore && !items.length) {
+      box.hidden = false;
+      box.innerHTML = '<div class="suggest-head">' +
+        '<div class="suggest-title">🗓️ 방문 추천</div>' +
+        '<div class="suggest-sub">이번 달 숨긴 곳</div>' +
+        '</div>' +
+        '<div class="suggest-empty">이번 달 방문 추천을 모두 숨겼습니다' +
+          '<small>다음 달 1일이 되면 지난달에 숨긴 곳이 다시 보입니다.</small>' +
+          '<button type="button" class="suggest-restore" data-sug-restore="all">모두 되살리기</button>' +
+        '</div>';
+      return;
+    }
     if (!items.length) { box.hidden = true; box.innerHTML = ''; return; }
     box.hidden = false;
+
+    if (server) {
+      counts = {
+        low: Math.max(0, Number(counts.low || 0) - hiddenLow),
+        lastYear: Math.max(0, Number(counts.lastYear || 0) - hiddenYear)
+      };
+    } else {
+      counts = {
+        low: items.filter(function (i) { return i.low; }).length,
+        lastYear: items.filter(function (i) { return i.lastYear; }).length
+      };
+    }
 
     var sub = [];
     if (counts.low) sub.push('잔량 ' + LOW_LEVEL + '% 이하 ' + counts.low + '곳');
     if (counts.lastYear) sub.push('작년 이맘때 다녀온 ' + counts.lastYear + '곳');
-    if (!sub.length) sub.push('오늘 둘러볼 만한 곳');
+    if (!sub.length) sub.push('방문하면 좋은 곳');
 
     var show = state.sugOpen ? items : items.slice(0, 6);
     var html = '<div class="suggest-head">' +
-      '<div class="suggest-title">🗓️ 오늘 들를 만한 곳</div>' +
+      '<div class="suggest-title">🗓️ 방문 추천</div>' +
       '<div class="suggest-sub">' + esc(sub.join(' · ')) + '</div>' +
       '</div><div class="suggest-list">';
     show.forEach(function (i) {
@@ -3739,7 +3809,13 @@
       if (i.days !== null && i.days !== undefined) why.push(i.days + '일 전 방문');
       else if (!i.lastCheck) why.push('방문 기록 없음');
       if (i.lastYear) why.push('작년 ' + esc(fmtDateShort(i.lastYear)));
-      html += '<button class="sug-item" type="button" data-code="' + esc(i.code) + '">' +
+      /* v1.4.36 — 좌우 스와이프로 '이번 달 숨기기'가 되도록 빨간 배경(.sug-swipe-bg) 위에 행을 얹는다 */
+      html += '<div class="sug-swipe-wrap" data-code="' + esc(i.code) + '">' +
+        '<div class="sug-swipe-bg" aria-hidden="true">' +
+          '<span class="sug-swipe-lab left">이번 달 숨기기</span>' +
+          '<span class="sug-swipe-lab right">이번 달 숨기기</span>' +
+        '</div>' +
+        '<button class="sug-item" type="button" data-code="' + esc(i.code) + '">' +
         '<span class="sug-ico">' + (i.low ? '🛢️' : '🗓️') + '</span>' +
         '<span class="sug-body">' +
           '<span class="sug-name">' + esc(i.name) +
@@ -3747,7 +3823,8 @@
           '</span>' +
           '<span class="sug-why">' + why.join(' · ') + '</span>' +
         '</span>' +
-        '<span class="sug-go">›</span></button>';
+        '<span class="sug-go">›</span></button>' +
+      '</div>';
     });
     html += '</div>';
     if (items.length > 6) {
@@ -5048,8 +5125,11 @@
     $('#visitNext').addEventListener('click', function () { shiftVisitDate(1); });
     $('#visitToday').addEventListener('click', function () { setVisitDate(todayISO()); });
     $('#visitDate').addEventListener('change', function () { setVisitDate(this.value || todayISO()); });
-    /* 🗓️ 오늘 들를 만한 곳 — 누르면 그 거래처 상세로 */
+    /* 🗓️ 방문 추천 — 누르면 그 거래처 상세로 (스와이프 직후 click 은 무시 · v1.4.36) */
     $('#visitSuggest').addEventListener('click', function (e) {
+      if (dueSwipeClickGuard()) { e.preventDefault(); e.stopPropagation(); return; }
+      var rst = e.target.closest('[data-sug-restore]');
+      if (rst) { restoreAllDueHidden(); return; }
       var more = e.target.closest('[data-sug]');
       if (more) { state.sugOpen = !state.sugOpen; renderSuggest(); return; }
       var item = e.target.closest('.sug-item');
