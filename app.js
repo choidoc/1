@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.36';
+  var VERSION = '1.4.37';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -1411,7 +1411,7 @@
     renderVisitBubble();
   }
 
-  /* 📊 목록 맨 위 — 오늘 체크·수금·오늘 일정·안 받은 전화 (할 일이 있을 때만) */
+  /* 📊 목록 맨 위 — 오늘 체크·수금·오늘 일정·통화 기록 (할 일이 있을 때만) */
   function renderTodayBar() {
     var bar = $('#todayBar');
     if (!bar) return;
@@ -1432,7 +1432,7 @@
       cell('', '오늘 체크', checks, '곳', 'log') +
       cell(col ? ' money' : '', '오늘 수금', col ? fmtNum(col) : '0', '원', 'log') +
       (plan.length ? cell(planDone === plan.length ? ' done' : '', '🚚 오늘 일정', planDone + '/' + plan.length, '', 'visit') : '') +
-      (calls ? cell(' hot', '📞 안 받은 전화', calls, '건', 'visit') : '');
+      (calls ? cell(' hot', '📞 통화 기록', calls, '건', 'visit') : '');
   }
 
   /* 하단 방문 탭 빨간 숫자 — 아직 안 처리한 오늘 전화 */
