@@ -120,12 +120,19 @@ button { cursor: pointer; }
 .doc-title {
   font-size: 21px; text-align: center; letter-spacing: 4px; margin: 6px 0 8px; font-weight: 800;
 }
-.doc-date { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+.doc-date { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; flex-wrap: wrap; row-gap: 4px; }
 .doc-date .dl { flex: none; }
 .date-input {
   border: 0; border-bottom: 1px solid #000; background: transparent;
   font-size: 14px; font-weight: 700; padding: 2px 4px; min-width: 160px;
 }
+/* v1.4.39 — ✏️ 수정 모드: 점검연월일 고정(같은 날짜 행을 덮어씁니다) */
+.date-input:disabled { opacity: 1; -webkit-text-fill-color: #000; color: #000; border-bottom-style: dashed; }
+.edit-hint {
+  font-size: 11px; font-weight: 800; color: var(--blue); background: #eaf1ff;
+  border: 1px solid #c9dcff; border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+}
+.edit-hint[hidden] { display: none; }
 
 .sec { font-size: 13px; font-weight: 800; margin: 12px 0 5px; letter-spacing: -.2px; }
 .sec-row { display: flex; align-items: center; gap: 10px; }

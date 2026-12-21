@@ -65,7 +65,11 @@
     sheetUrl: '',
     sheetToken: '',
     custCode: '',
-    pendingCode: ''
+    pendingCode: '',
+    pendingName: '',
+    pendingDate: '',     // ✏️ 수정 모드로 열 날짜(YYYY-MM-DD) — v1.4.39
+    editDate: '',        // 수정 중인 원래 점검연월일
+    editBusy: false
   };
 
   var errs = (window.__errs = window.__errs || []);
@@ -345,6 +349,8 @@
 
   /* ── 저장/불러오기 ────────────────────────────────────────────── */
   function collect() {
+    var supData = state.padSup && !state.padSup.isEmpty() ? state.padSup.toData() : null;
+    var cusData = state.padCus && !state.padCus.isEmpty() ? state.padCus.toData() : null;
     return {
       id: state.id,
       savedAt: nowStamp(),
@@ -353,7 +359,7 @@
       address: $('#cusAddr').value.trim(),
       phone: $('#cusTel').value.trim(),
       person: $('#cusPerson').value.trim(),
-      inspectDate: $('#fDate').value || todayISO(),
+      inspectDate: state.editDate || $('#fDate').value || todayISO(),
       facility: collectFacility(),
       results: JSON.parse(JSON.stringify(state.verdicts)),
       improve: $('#improve').value.trim(),
@@ -361,9 +367,13 @@
       supplierSigned: !!(state.padSup && !state.padSup.isEmpty()),
       consumerSigned: !!(state.padCus && !state.padCus.isEmpty()),
       sig: {
-        sup: state.padSup && !state.padSup.isEmpty() ? state.padSup.toData() : null,
-        cus: state.padCus && !state.padCus.isEmpty() ? state.padCus.toData() : null
-      }
+        sup: supData,
+        cus: cusData
+      },
+      /* 시트에서 불러온 서명 이미지(획 없이 그림만 있는 경우)는 로컬 기록에도 남겨
+         다시 수정할 때 서명이 사라지지 않게 한다. (v1.4.39) */
+      supSig: (supData && supData.length) ? '' : ((state.padSup && !state.padSup.isEmpty()) ? (state.sigImg.sup || '') : ''),
+      cusSig: (cusData && cusData.length) ? '' : ((state.padCus && !state.padCus.isEmpty()) ? (state.sigImg.cus || '') : '')
     };
   }
 
@@ -398,7 +408,7 @@
   function updateHeader() {
     var name = $('#cusName').value.trim();
     var d = $('#fDate').value;
-    $('#barSub').textContent = (name ? name : '새 점검표') + (d ? ' · ' + d : '');
+    $('#barSub').textContent = (state.editDate ? '✏️ 수정 · ' : '') + (name ? name : '새 점검표') + (d ? ' · ' + d : '');
     $('#menuCount').textContent = String(state.records.length);
   }
 
@@ -442,7 +452,13 @@
     return sendToSheet(rec).then(function (res) {
       var okFlag = res && res.ok ? 'sent' : 'error';
       setSheetFlag(rec.id, okFlag, (res && res.error) || '');
-      if (!silent) toast(okFlag === 'sent' ? '시트에도 저장했습니다' : (res && res.error === 'unauthorized' ? UNAUTH_MSG : '폰에만 저장했습니다 · 시트 전송 실패'));
+      if (!silent) {
+        var msg;
+        if (okFlag !== 'sent') msg = (res && res.error === 'unauthorized') ? UNAUTH_MSG : '폰에만 저장했습니다 · 시트 전송 실패';
+        else if (state.editDate && res && res.updated === false) msg = '시트에 새 점검표로 저장했습니다';
+        else msg = '시트에도 저장했습니다';
+        toast(msg);
+      }
       return okFlag === 'sent';
     });
   }
@@ -663,7 +679,106 @@
     return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
   }
 
+  /* ── ✏️ 안전점검표 수정 모드 (v1.4.39) ─────────────────────────
+     기록 탭·거래처 상세의 '✏️ 수정'을 누르면 inspection/?code=…&date=…로 들어옵니다.
+     같은 날짜·거래처의 점검표를 폰 저장분 → 시트 순으로 찾아 불러오고,
+     저장하면 같은 날짜·거래처의 시트 행을 덮어씁니다(Code.gs saveInspection). */
+  function isoDateOfRow(r) {
+    if (!r) return '';
+    var s = String(r.inspectDate || r.date || r.savedAt || '').trim();
+    var m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    return m ? m[1] + '-' + pad(m[2]) + '-' + pad(m[3]) : '';
+  }
+
+  function matchEditRecord(list, date, code, name) {
+    var wantCode = String(code || '').trim();
+    var wn = norm(name);
+    for (var i = 0; i < (list || []).length; i++) {
+      var r = list[i];
+      if (!r || isoDateOfRow(r) !== date) continue;
+      var rc = String(r.code != null ? r.code : '').trim();
+      if (wantCode ? rc === wantCode : (wn && norm(r.name) === wn)) return r;
+    }
+    return null;
+  }
+
+  function clearUrlQuery() {
+    try {
+      if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
+    } catch (e) {}
+  }
+
+  function setEditMode(date) {
+    state.editDate = date || '';
+    var el = $('#fDate');
+    var hint = $('#editHint');
+    if (state.editDate) {
+      el.value = state.editDate;
+      el.disabled = true;              // 수정 중에는 날짜를 바꿔 새 줄이 생기지 않게 고정
+      el.setAttribute('aria-readonly', 'true');
+      if (hint) hint.hidden = false;
+    } else {
+      el.disabled = false;
+      el.removeAttribute('aria-readonly');
+      if (hint) hint.hidden = true;
+    }
+    updateHeader();
+    updateDatePrint();
+  }
+
+  function applyPendingEdit() {
+    var date = state.pendingDate;
+    var code = String(state.pendingCode || '').trim();
+    var name = String(state.pendingName || '').trim();
+    state.pendingDate = '';
+    state.pendingName = '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (!code && !name)) { applyPendingCode(); return; }
+
+    function useRecord(src, fromSheet) {
+      var rec = {};
+      Object.keys(src || {}).forEach(function (k) { rec[k] = src[k]; });
+      rec.inspectDate = date;
+      if (fromSheet) rec.id = '';
+      applyRecord(rec);
+      setEditMode(date);
+      state.pendingCode = '';
+      clearUrlQuery();
+      toast('기존 점검표를 불러왔습니다 · 고친 뒤 저장을 눌러 주세요');
+    }
+
+    var local = matchEditRecord(state.records || [], date, code, name);
+    if (local) { useRecord(local, false); return; }
+
+    if (!state.sheetUrl) {
+      toast('이 점검표를 찾지 못했습니다');
+      clearUrlQuery();
+      applyPendingCode();
+      return;
+    }
+
+    state.editBusy = true;
+    fetch(withToken(state.sheetUrl, 'action=getInspections&limit=100'), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        state.editBusy = false;
+        if (d && d.error === 'unauthorized') { state.pendingCode = ''; clearUrlQuery(); toast(UNAUTH_MSG); return; }
+        var row = matchEditRecord((d && d.ok && d.rows) || [], date, code, name);
+        if (row) { useRecord(row, true); return; }
+        clearUrlQuery();
+        toast('이 점검표를 찾지 못했습니다');
+        applyPendingCode();          // 못 찾으면 기존 ?code= 새 점검표 흐름으로
+      })
+      .catch(function () {
+        state.editBusy = false;
+        clearUrlQuery();
+        toast('시트에서 점검표를 불러오지 못했습니다');
+        applyPendingCode();
+      });
+  }
+
   function applyPendingCode() {
+    if (state.pendingDate) { applyPendingEdit(); return false; }
+    if (state.editBusy) return false;
     var code = state.pendingCode;
     if (!code) return false;
     if (!state.customers.length) return false;   // 거래처 목록을 아직 못 받았으면 나중에 다시
@@ -692,9 +807,7 @@
       toast(c.name + ' · 새 점검표');
     }
     // 주소창의 code는 지워 새로고침할 때 다시 채우지 않게 한다
-    try {
-      if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
-    } catch (e) {}
+    clearUrlQuery();
     return true;
   }
 
@@ -803,7 +916,8 @@
     state: state,
     sigUrl: sigUrl,
     rowForSheet: rowForSheet,
-    applyRecord: applyRecord
+    applyRecord: applyRecord,
+    collect: collect
   };
 
   /* ── 초기화 ───────────────────────────────────────────────────── */
@@ -964,6 +1078,7 @@
 
   function newDoc() {
     if (dirty && !confirm('지금 쓰던 내용을 지우고 새 점검표를 시작할까요?')) return;
+    setEditMode('');
     state.id = '';
     state.custCode = '';
     state.verdicts = {};
@@ -1059,6 +1174,8 @@
     loadCustomers();
     state.records = loadRecords();
     state.pendingCode = urlParam('code');
+    state.pendingName = urlParam('name');
+    state.pendingDate = urlParam('date');
     applyPendingCode();
     updateHeader();
     updateDatePrint();

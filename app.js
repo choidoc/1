@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.38';
+  var VERSION = '1.4.39';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -3613,6 +3613,19 @@
       if (row.code) { nl.href = 'inspection/?code=' + encodeURIComponent(row.code); nl.hidden = false; }
       else { nl.hidden = true; }
     }
+    /* ✏️ 수정 (v1.4.39) — 점검연월일·거래처로 안전점검표 앱을 수정 모드로 연다 */
+    var ie = $('#inspEdit');
+    if (ie) {
+      var editName = row.name || (localRec && localRec.name) || '';
+      if (row.date && (row.code || editName)) {
+        ie.href = 'inspection/?' + (row.code ? 'code=' + encodeURIComponent(row.code) : 'name=' + encodeURIComponent(editName)) +
+          '&date=' + encodeURIComponent(row.date);
+        ie.hidden = false;
+      } else {
+        ie.href = '#';
+        ie.hidden = true;
+      }
+    }
     $('#inspBody').innerHTML = '<div class="loading-line">불러오는 중…</div>';
     openSheet('#inspSheet');
 
@@ -4719,6 +4732,8 @@
     $('#scrim').classList.remove('open');
     document.body.style.overflow = '';
     state.inspOpen = null;
+    var ie = $('#inspEdit');
+    if (ie) ie.hidden = true;
   }
 
   /* ------------------------------ 토스트 ------------------------------ */
@@ -5037,8 +5052,14 @@
     // 상세
     $('#detailClose').addEventListener('click', function () { closeSheet('#detailSheet'); });
     // 📋 안전점검표 기록 확인 시트
-    $('#inspClose').addEventListener('click', function () { state.inspOpen = null; closeSheet('#inspSheet'); });
-    $('#inspCloseBtn').addEventListener('click', function () { state.inspOpen = null; closeSheet('#inspSheet'); });
+    function closeInspSheet() {
+      state.inspOpen = null;
+      var ie = $('#inspEdit');
+      if (ie) ie.hidden = true;
+      closeSheet('#inspSheet');
+    }
+    $('#inspClose').addEventListener('click', closeInspSheet);
+    $('#inspCloseBtn').addEventListener('click', closeInspSheet);
 
     /* 📷 사진 — 고르기·올리기·크게 보기·지우기 */
     $('#photoFile').addEventListener('change', function () {
