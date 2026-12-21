@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.37';
+  var VERSION = '1.4.38';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -433,7 +433,7 @@
     return null;
   }
 
-  /* 방문 탭 위쪽 — 오늘 전화 온 곳 */
+  /* 방문 탭 위쪽 — 📞 통화 기록 (v1.4.38 전에는 '오늘 전화 온 곳') */
   function renderVisitCalls() {
     var box = $('#visitCalls');
     if (!box) return;
@@ -444,7 +444,7 @@
     var show = state.callShowAll ? today : today.slice(0, 5);
     var left = unhandledCallsToday().length;
     var html = '<div class="calls-head">' +
-      '<div><div class="calls-title">📞 오늘 전화 온 곳 <span class="calls-n">' + today.length + '</span></div>' +
+      '<div><div class="calls-title">📞 통화 기록 <span class="calls-n">' + today.length + '</span></div>' +
       '<div class="calls-sub">' + (left ? '아직 안 처리한 전화 <b class="w-hot">' + left + '건</b>' : (today.length ? '모두 처리했습니다' : '')) + '</div></div>' +
       '<button type="button" class="calls-more" data-calls-open="1">전체 보기 ›</button></div>';
     if (state.callsErr && !today.length) {
