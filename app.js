@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.40';
+  var VERSION = '1.4.41';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -2499,9 +2499,7 @@
           memo: [x.method, x.memo].filter(String).join(' · '), local: true, colId: x.id
         };
       });
-    var txAll = (tx || []).concat(localTx).sort(function (a, b) {
-      return String(b.date).localeCompare(String(a.date));
-    });
+    var txAll = sortTx((tx || []).concat(localTx));
 
     $('#detailTitle').textContent = c.name;
     $('#detailSub').textContent = (c.contactNote ? c.contactNote + ' · ' : '') + (c.address || '주소 없음');
@@ -3873,22 +3871,36 @@
     return String(t.type) === '수금' ? -amt : amt;
   }
 
-  /* 최신순 — 같은 날짜 안에서는 시트에 적힌 역순(수금 → 매출)이라
-     잔액이 하루 안에서도 거꾸로 자연스럽게 이어진다 */
+  /* 최신순 — 날짜 내림차순, 같은 날짜 안에서는 수금이 위·매출이 아래 (v1.4.41)
+     잔액이 하루 안에서도 거꾸로 자연스럽게 이어진다 (수금 행 아래에 수금 직전 미수금을 보여 주는 매출 행) */
   function upSort(list) {
-    var arr = (list || []).slice();
-    arr.sort(function (a, b) {
-      var x = String(a.date || ''), y = String(b.date || '');
-      return x < y ? 1 : (x > y ? -1 : 0);
-    });
-    var out = [], i = 0;
-    while (i < arr.length) {
-      var j = i;
-      while (j < arr.length && String(arr[j].date) === String(arr[i].date)) j++;
-      out = out.concat(arr.slice(i, j).reverse());
-      i = j;
-    }
-    return out;
+    return sortTx(list);
+  }
+
+  /* 거래 내역 정렬 규칙 (v1.4.41) — 최근 거래 내역·전체 보기(날짜별 거래 내역) 공통
+     - 1순위: 날짜 내림차순 (최신 날짜가 위)
+     - 2순위: 같은 날짜면 수금이 위(0), 매출·그 외가 아래(1) — 시트 행 순서와 무관하게 항상 같다
+     - 3순위: 같은 날짜·같은 구분이면 시트 행 번호(row)가 큰(나중에 적힌) 줄이 위
+     - 이 폰에서 방금 남긴 거래(local, 아직 시트 행 없음)는 같은 구분 맨 위 */
+  function txRowNo(t) {
+    if (!t) return 0;
+    var r = t.row != null && t.row !== '' ? Number(t.row)
+      : (t.seq != null && t.seq !== '' ? Number(t.seq) : 0);
+    return isNaN(r) || r <= 0 ? 0 : r;
+  }
+  function txCmp(a, b) {
+    var da = String((a && a.date) || ''), db = String((b && b.date) || '');
+    if (da !== db) return da < db ? 1 : -1;
+    var ca = String(a && a.type) === '수금' ? 0 : 1;
+    var cb = String(b && b.type) === '수금' ? 0 : 1;
+    if (ca !== cb) return ca - cb;
+    var ra = (a && a.local) ? Infinity : txRowNo(a);
+    var rb = (b && b.local) ? Infinity : txRowNo(b);
+    if (ra === rb) return 0;
+    return ra < rb ? 1 : -1;
+  }
+  function sortTx(list) {
+    return (list || []).slice().sort(txCmp);
   }
 
   /* 시트에서 받은 수금 줄과 이 폰에서 방금 남긴 수금을 겹치지 않게 합친다 */

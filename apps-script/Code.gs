@@ -366,8 +366,15 @@ function transactionsFor(code, limit) {
     }
   }
   /* 시트는 12-02에 최신순으로 올린 뒤 새 줄을 아래에 덧붙여 순서가 섞여 있습니다.
-     날짜 내림차순으로 정리해 가장 최근 거래부터 돌려줍니다. */
-  out.sort(function (a, b) { if (a.date !== b.date) return a.date < b.date ? 1 : -1; return 0; });
+     날짜 내림차순으로 정리해 가장 최근 거래부터 돌려줍니다.
+     같은 날짜 안에서는 수금이 위, 매출이 아래이고, 같은 구분이면 시트 행 번호(row)가 큰 줄이 위
+     (2026-12-23 v1.4.41 웹앱 정렬과 같은 규칙 — 반영하려면 Apps Script 재배포 필요). */
+  out.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    var ca = String(a.type) === '수금' ? 0 : 1, cb = String(b.type) === '수금' ? 0 : 1;
+    if (ca !== cb) return ca - cb;
+    return b.row - a.row;
+  });
   return out.slice(0, limit);
 }
 
