@@ -339,7 +339,9 @@
 
     /* ── 연한 남색 칸 (표 머리 · 집계 라벨 · 인수자) ─────────── */
     g.fillStyle = BLUE_SOFT;
-    g.fillRect(X.x0, Y0.tel, X.x1 - X.x0, Y0.hd - Y0.tel);
+    /* v1.4.40 — 맨 아래 줄 색칠도 세로 병합 칸(공급받는자·공급자)은 비워 둔다 */
+    g.fillRect(X.lblL, Y0.tel, X.sup - X.lblL, Y0.hd - Y0.tel);
+    g.fillRect(X.supSub, Y0.tel, X.x1 - X.supSub, Y0.hd - Y0.tel);
     g.fillRect(X.x0, s1, X.sL1 - X.x0, 35);
     g.fillRect(X.x0, s2, X.sL1 - X.x0, 35);
     g.fillRect(X.sV1, s1, X.sL2 - X.sV1, 35);
@@ -370,14 +372,16 @@
     hl(Y0.t, X.x0, X.x1, 1.8);
     hl(Y0.h1, X.x0, X.dt, 1.1);
     hl(Y0.h2, X.x0, X.x1, 1.8);
-    hl(Y0.reg, X.x0, X.x1);
-    hl(Y0.nm, X.x0, X.x1);
-    hl(Y0.ad, X.x0, X.x1);
-    hl(Y0.tel, X.x0, X.x1);
+    /* v1.4.40 — 세로 병합 칸(공급받는자 x0~lblL · 공급자 sup~supSub) 안에는 가로 구분선을 긋지 않는다 */
+    [Y0.reg, Y0.nm, Y0.ad, Y0.tel].forEach(function (y) {
+      hl(y, X.lblL, X.sup);
+      hl(y, X.supSub, X.x1);
+    });
     hl(Y0.hd, X.x0, X.x1);
     for (var i = 1; i < nrow; i++) hl(Y0.hd + i * ROW_H, X.x0, X.x1);
     hl(s1, X.x0, X.x1);
-    hl(s2, X.x0, X.x1);
+    /* v1.4.40 — 인수자 세로 칸(sV3~sPer)과 오른쪽 서명칸은 가로로 가르지 않고 한 칸으로 둔다 */
+    hl(s2, X.x0, X.sV3);
     hl(bot, X.x0, X.x1, 1.8);
 
     vl(X.x0, Y0.t, bot, 1.8);
