@@ -339,9 +339,9 @@
 
     /* ── 연한 남색 칸 (표 머리 · 집계 라벨 · 인수자) ─────────── */
     g.fillStyle = BLUE_SOFT;
-    /* v1.4.40 — 맨 아래 줄 색칠도 세로 병합 칸(공급받는자·공급자)은 비워 둔다 */
-    g.fillRect(X.lblL, Y0.tel, X.sup - X.lblL, Y0.hd - Y0.tel);
-    g.fillRect(X.supSub, Y0.tel, X.x1 - X.supSub, Y0.hd - Y0.tel);
+    /* v1.4.42 — 표 머리 띠는 왼쪽 공급받는자·가운데 공급자 세로 칸 자리까지 가로 전체로 이어 칠한다
+       (세로 라벨 글씨는 그 위 Y0.h2~Y0.tel 안에 있어 띠에 가려지지 않는다) */
+    g.fillRect(X.x0, Y0.tel, X.x1 - X.x0, Y0.hd - Y0.tel);
     g.fillRect(X.x0, s1, X.sL1 - X.x0, 35);
     g.fillRect(X.x0, s2, X.sL1 - X.x0, 35);
     g.fillRect(X.sV1, s1, X.sL2 - X.sV1, 35);
