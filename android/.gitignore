@@ -8,3 +8,5 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+# 서명 키는 저장소에 두지 않습니다 (v1.4.43)
+keystore/

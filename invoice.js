@@ -15,9 +15,16 @@
     owner: '최병석',
     addr: '강원 횡성군 서원면 서원서로 10',
     tel: '033-342-2290',
-    fax: '050-4328-2220',
-    account: '입금계좌 : 농협  000-00-000000  서원가스 최병석'
+    fax: '050-4328-2220'
   };
+
+  /* 입금계좌 문구는 공개 저장소에 두지 않는다 (v1.4.43).
+     앱(app.js)이 명세표를 열기 전에 window.SWGAS_SUPPLIER = { account: state.meta.accountText } 로 채워 준다.
+     값이 비어 있으면 명세표에 계좌 줄을 그리지 않는다. */
+  function accountText() {
+    var s = window.SWGAS_SUPPLIER;
+    return (s && typeof s.account === 'string') ? s.account.trim() : '';
+  }
 
   /* 용기 규격별 기본 단가 (2026-12 기준) */
   var PRICE = { '20kg': 58000, '10kg': 33000, '50kg': 140000 };
@@ -510,7 +517,8 @@
     right(g, '(인)', X.x1 - 18, sy2, 15);
 
     /* ── 계좌 안내 · 절취 점선 ──────────────────────────────── */
-    left(g, SUPPLIER.account, X.x0 + 2, bot + 29, 19, '700', '#12203a');
+    var acct = accountText();
+    if (acct) left(g, acct, X.x0 + 2, bot + 29, 19, '700', '#12203a');
 
     g.save();
     g.strokeStyle = '#5a5a5a';

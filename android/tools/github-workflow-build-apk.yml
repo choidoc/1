@@ -37,19 +37,19 @@ jobs:
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           set -e
+          : "${KEYSTORE_PASSWORD:?KEYSTORE_PASSWORD Actions secret을 설정하세요 (서명 키 비밀번호)}"
           mkdir -p keystore
           if [ -f keystore/release.jks ]; then
-            echo "저장소에 있는 서명 키를 사용합니다."
+            echo "로컬에 있는 서명 키를 사용합니다."
+          elif [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+            echo "Actions secret KEYSTORE_BASE64의 서명 키를 사용합니다."
           else
-            PASS="${KEYSTORE_PASSWORD:-REDACTED}"
-            keytool -genkeypair -keystore keystore/release.jks -alias seowongas \
-              -keyalg RSA -keysize 2048 -validity 10950 \
-              -storepass "$PASS" -keypass "$PASS" \
-              -dname "CN=Seowon Gas Field Check, OU=Seowon Gas, O=Seowon Gas, L=Hoengseong, ST=Gangwon, C=KR"
-            echo "새 서명 키를 만들었습니다."
-            echo "GENERATED_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "서명 키가 없습니다. Actions secret KEYSTORE_BASE64에 keystore 파일(base64)을 넣어 주세요." >&2
+            exit 1
           fi
 
       - name: Gradle 설치
@@ -69,7 +69,7 @@ jobs:
           mkdir -p dist
           SRC=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
           echo "빌드 결과: $SRC"
-          cp "$SRC" "dist/서원가스_현장체크_v1.4.3.apk"
+          cp "$SRC" "dist/서원가스_현장체크_v1.4.43.apk"
           ls -l dist
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
 
@@ -80,9 +80,3 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: 새 서명 키 올리기
-        if: env.GENERATED_KEYSTORE == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-keystore
-          path: android/keystore/release.jks

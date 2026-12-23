@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.42';
+  var VERSION = '1.4.43';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -56,7 +56,8 @@
       plan: {},                // 🚚 날짜별 '오늘 일정' [YYYY-MM-DD]: [코드…]
       callsHandled: {},        // 📞 처리 표시한 전화 기록 (키 → 시각)
       callHidden: {},          // 📞 앱에서 지운(숨긴) 전화 기록 (키 → 지운 시각) — v1.4.28
-      dueHidden: {}            // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32 · v1.4.36 방문 탭 추천과 공유
+      dueHidden: {},           // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32 · v1.4.36 방문 탭 추천과 공유
+      accountText: ''          // 🧾 거래명세표 입금계좌 문구 (비어 있으면 계좌 줄을 그리지 않음) — v1.4.43
     },
     calls: [],                 // 📞 전화 기록 (Code.gs 1.3.8 calls)
     callsAt: 0,
@@ -532,6 +533,7 @@
       state.outbox = d.outbox || [];
       state.meta = Object.assign(state.meta, d.meta || {});
       state.meta.token = state.meta.token == null ? '' : String(state.meta.token);
+      state.meta.accountText = state.meta.accountText == null ? '' : String(state.meta.accountText);
       if (!state.meta.infoPending) state.meta.infoPending = {};
       if (!state.meta.plan || typeof state.meta.plan !== 'object' || Array.isArray(state.meta.plan)) state.meta.plan = {};
       if (!state.meta.callsHandled || typeof state.meta.callsHandled !== 'object' || Array.isArray(state.meta.callsHandled)) state.meta.callsHandled = {};
@@ -2686,6 +2688,8 @@
     var dinv = $('#detailInvoice');
     if (dinv) dinv.onclick = function () {
       if (!window.SwgasInvoice) return toast('명세표를 열지 못했습니다', 'err');
+      /* 입금계좌 문구는 설정에 저장된 값만 쓴다 (v1.4.43 — 코드에 계좌번호를 두지 않음) */
+      window.SWGAS_SUPPLIER = { account: state.meta.accountText || '' };
       window.SwgasInvoice.open(c, state.detailTx || [], state.detailChecks || [], { toast: toast });
     };
     $('#detailTel').onclick = function () {
@@ -4304,6 +4308,7 @@
   function renderSettings() {
     $('#scriptUrl').value = state.meta.url || '';
     if ($('#apiToken')) $('#apiToken').value = state.meta.token || '';
+    if ($('#accountText')) $('#accountText').value = state.meta.accountText || '';
     $('#connState').textContent = state.meta.url ? '연결됨' : '미연결';
     $('#lastSync').textContent = state.meta.lastSync ? fmtDateTime(state.meta.lastSync) : '—';
     var pending = state.outbox.filter(function (o) { return o.status === 'pending'; }).length;
@@ -5199,13 +5204,15 @@
     $('#btnSaveUrl').addEventListener('click', function () {
       var url = $('#scriptUrl').value.trim();
       var tok = $('#apiToken') ? $('#apiToken').value.trim() : '';
+      var acct = $('#accountText') ? $('#accountText').value.trim() : (state.meta.accountText || '');
       if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec/.test(url)) {
         if (!url.startsWith('https://')) return toast('https://script.google.com/... 주소를 붙여넣어 주세요', 'warn');
       }
       state.meta.url = url;
       state.meta.token = tok;
+      state.meta.accountText = acct;
       save(); renderSettings();
-      toast(url ? (tok ? '주소와 비밀 토큰을 저장했습니다' : '주소를 저장했습니다') : '주소를 지웠습니다', 'ok');
+      toast(url ? (tok ? '주소와 비밀 토큰을 저장했습니다' : '주소를 저장했습니다') : (acct ? '입금계좌 문구를 저장했습니다' : '주소를 지웠습니다'), 'ok');
       if (url) {
         apiGet('action=ping').then(function (d) {
           if (d && d.ok) {
@@ -5274,7 +5281,8 @@
       state.insp = {}; state.inspCount = {}; state.inspAt = 0;
       state.inspRows = []; state.inspFull = null; state.inspOpen = null; state.inspMap = {};
       state.meta = {
-        url: state.meta.url, token: state.meta.token || '', lastSync: '', sort: 'due', sample: false,
+        url: state.meta.url, token: state.meta.token || '', accountText: state.meta.accountText || '',
+        lastSync: '', sort: 'due', sample: false,
         plan: {}, callsHandled: {}, callHidden: {}, dueHidden: {}, infoPending: {}
       };
       try {

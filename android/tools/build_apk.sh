@@ -11,12 +11,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BT="$ANDROID_HOME/build-tools/34.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-34/android.jar"
 OUT="${OUT:-$ROOT/build/manual}"
-TARGET="${1:-$ROOT/build/서원가스_현장체크_v1.4.26.apk}"
-KEYSTORE="${KEYSTORE:-$ROOT/keystore/release.jks}"
-KS_PASS="${KEYSTORE_PASSWORD:-REDACTED}"
+TARGET="${1:-$ROOT/build/서원가스_현장체크_v1.4.43.apk}"
+# 서명 키는 저장소에 두지 않는다. KEYSTORE_FILE(또는 KEYSTORE)로 경로를, KEYSTORE_PASSWORD로 비밀번호를 받는다.
+KEYSTORE="${KEYSTORE_FILE:-${KEYSTORE:-$ROOT/keystore/release.jks}}"
+: "${KEYSTORE_PASSWORD:?KEYSTORE_PASSWORD 환경변수를 지정하세요 (서명 키 비밀번호)}"
+KS_PASS="$KEYSTORE_PASSWORD"
 KEY_ALIAS="${KEY_ALIAS:-seowongas}"
-VERSION_CODE=1426
-VERSION_NAME="1.4.26"
+VERSION_CODE=1443
+VERSION_NAME="1.4.43"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"

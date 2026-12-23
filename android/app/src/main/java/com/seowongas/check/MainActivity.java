@@ -61,8 +61,8 @@ public class MainActivity extends Activity {
     private static final String SITE_PATH = "/1";
     private static final String DOWNLOAD_SUBDIR = "서원가스";
     private static final int REQ_FILE_CHOOSER = 1001;
-    private static final int APP_VERSION_CODE = 1426;
-    private static final String APP_VERSION_NAME = "1.4.26";
+    private static final int APP_VERSION_CODE = 1443;
+    private static final String APP_VERSION_NAME = "1.4.43";
 
     private WebView webView;
     private ProgressBar progressBar;

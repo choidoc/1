@@ -7,7 +7,7 @@
 | --- | --- |
 | 앱 이름 | 서원가스 현장체크 |
 | 패키지 | `com.seowongas.check` |
-| 버전 | versionCode 1426 / versionName 1.4.26 |
+| 버전 | versionCode 1443 / versionName 1.4.43 |
 | 최소/대상 SDK | 24 (Android 7.0) / 34 (Android 14) |
 | 시작 URL | `https://choidoc.github.io/1/` |
 
@@ -45,7 +45,7 @@ JDK 17과 Android SDK(build-tools 34.0.0, platform 34)만 있으면 됩니다.
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk     # build-tools/34.0.0, platforms/android-34 필요
-bash tools/build_apk.sh                       # → build/서원가스_현장체크_v1.4.26.apk
+KEYSTORE_FILE=/path/outside/seowongas-release-v2.jks KEYSTORE_PASSWORD=... bash tools/build_apk.sh   # → build/서원가스_현장체크_v1.4.43.apk
 ```
 
 ### 3) Gradle
@@ -64,10 +64,17 @@ cd android && gradle assembleRelease          # → app/build/outputs/apk/releas
 
 ## 서명 키
 
-`keystore/release.jks` (alias `seowongas`, 비밀번호 `REDACTED`)로 서명합니다. 이 키가 바뀌면
-이미 설치한 앱 위에 덮어 설치할 수 없어(서명 불일치) 삭제 후 재설치해야 하고, 그때 앱의
-`localStorage`(설정한 Apps Script 주소 등)가 사라집니다. **키는 바꾸지 말고 그대로 쓰세요.**
-(이 저장소가 공개라 키가 공개되어 있습니다. 나중에 비공개로 옮기려면 Actions secret으로 빼면 됩니다.)
+서명 키와 비밀번호는 **이 공개 저장소에 두지 않습니다**(v1.4.43에서 키를 새로 만들고 저장소에 있던 키·비밀번호를 이력에서도 뺐습니다).
+
+- 키스토어 파일: `KEYSTORE_FILE` 환경변수로 지정합니다. 기본값은 `android/keystore/release.jks`(`android/.gitignore`에 들어 있어
+  커밋되지 않음)이고, 저장소 밖에 두면 절대경로를 넘깁니다.
+- 비밀번호: `KEYSTORE_PASSWORD` 환경변수가 필수입니다. 없거나 비어 있으면 릴리스 서명을 하지 않고 오류로 멈춥니다.
+  (`KEY_PASSWORD`를 따로 주지 않으면 `KEYSTORE_PASSWORD`를 키 비밀번호로도 씁니다. alias 기본값 `seowongas`.)
+- GitHub Actions에서는 같은 이름의 Actions secrets(`KEYSTORE_PASSWORD`, `KEYSTORE_BASE64` = keystore 파일 base64)로 넘깁니다.
+
+이 키가 바뀌면 이미 설치한 앱 위에 덮어 설치할 수 없어(서명 불일치) 삭제 후 재설치해야 하고, 그때 앱의
+`localStorage`(설정한 Apps Script 주소·토큰 등)가 사라집니다. v1.4.43부터 서명 키가 새 키(v2)로 바뀌었으니,
+기존 앱(v1.4.26 등)을 지우고 새 APK를 설치한 뒤 설정에서 비밀 토큰을 한 번 넣어 주세요.
 
 ## 아이콘
 
@@ -82,4 +89,4 @@ python3 tools/make_icons.py    # mipmap-*/ic_launcher(.png), ic_launcher_round, 
 1. `app/build.gradle.kts`의 `versionCode`/`versionName`
 2. `app/src/main/java/com/seowongas/check/MainActivity.java`의 `APP_VERSION_CODE`/`APP_VERSION_NAME`(웹에 알려 주는 값)
 3. `tools/build_apk.sh`의 `VERSION_CODE`/`VERSION_NAME`
-4. 웹 앱 `sw.js`·README의 캐시 버전
+4. 웹 앱 `sw.js`·`app.js`·`index.html`·README의 캐시 버전

@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.42">
+<link rel="stylesheet" href="styles.css?v=1.4.43">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -157,6 +157,8 @@
           <input class="input" id="scriptUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
           <label class="field-label" for="apiToken" style="margin-top:12px">비밀 토큰 (선택)</label>
           <input class="input" id="apiToken" type="password" placeholder="Apps Script에 토큰을 설정한 경우 입력" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="accountText" style="margin-top:12px">거래명세표 입금계좌 문구</label>
+          <input class="input" id="accountText" type="text" placeholder="예: 입금계좌 : 농협 000-00-000000 서원가스" autocomplete="off" spellcheck="false">
           <div class="btn-row">
             <button class="btn" id="btnTest">연결 확인</button>
             <button class="btn primary" id="btnSaveUrl">저장</button>
@@ -245,7 +247,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.42</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.43</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v">서원가스_거래처_장부 (구글 시트)</span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -740,7 +742,7 @@
   </div>
 </div>
 
-<script src="invoice.js?v=1.4.42"></script>
-<script src="app.js?v=1.4.42"></script>
+<script src="invoice.js?v=1.4.43"></script>
+<script src="app.js?v=1.4.43"></script>
 </body>
 </html>
