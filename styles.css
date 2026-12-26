@@ -1820,6 +1820,12 @@ button {
 .pv-acts .btn { flex: 1; }
 .pv-confirm .btn { flex: 0 0 auto; padding: 0 18px; }
 .pv-acts .btn.danger, .pv-confirm .btn.danger { background: #e5484d; color: #fff; }
+/* v1.4.44 — 사진 보기 화면의 '삭제' 버튼이 닫기 버튼만큼 커서 잘못 누르기 쉬웠다. 작고 눈에 덜 띄는 보조 버튼으로 줄인다(누르면 확인 단계를 거침). */
+.pv-acts .btn.danger {
+  flex: 0 0 auto; height: 34px; padding: 0 13px; border-radius: 10px;
+  font-size: 12.5px; font-weight: 700;
+  background: rgba(229, 72, 77, .28); color: #ff9aa0;
+}
 
 /* ═══════════════ v1.4.27 추가 — 🚚 오늘 일정 · 📞 전화 기록 · 오늘 요약 · 버그 수정 ═══════════════ */
 
