@@ -1,6 +1,6 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
-   맡는 공용 모듈 (v1.4.46 · 2026-12-27 개편).
+   맡는 공용 모듈 (v1.4.47 · 2026-12-27 개편).
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
@@ -11,7 +11,7 @@
                     기본료·연체료 없음 · 납부 마감일 띠)
      · statement = 일반 명세표 — templates/서원가스_거래명세표/ 청구서 디자인(남색 #0A3D91)
                    (문서 제목 '거래명세표' · 공급받는자/공급자 · 품목 내역 표(동별로 품목 줄을
-                    나눠 추가·수정·삭제) · 2×3 집계 · 총미수금 · 인수자 (인) · 아래 계좌 줄)
+                    나눠 추가·수정·삭제) · 2×3 집계 · 정산금액 · 인수자 (인) · 아래 계좌 줄)
      · receipt   = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
                    (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
                     하단 계좌번호 줄 절대 없음)
@@ -350,7 +350,7 @@
       total: total,
       prev: prev,        /* 전미수금 */
       paid: paid,        /* 결제금액 */
-      unpaid: unpaid,    /* 총미수금 */
+      unpaid: unpaid,    /* 정산금액 */
       kind: nameOf(c.kind),
       recentlyPaid: recentlyPaid,
       mode: 'bill'
@@ -833,7 +833,7 @@
   }
 
   /* ── ② 일반 명세표 / ③ 입금영수증 그리기 (같은 레이아웃 · 색과 문구만 다름) ──
-     · 일반 명세표(receipt=false): 남색 #0A3D91 · 제목 '거래명세표' · 총미수금 ·
+     · 일반 명세표(receipt=false): 남색 #0A3D91 · 제목 '거래명세표' · 정산금액 ·
        아래 입금계좌 줄은 accountText 가 있을 때만
      · 입금영수증(receipt=true):  초록 #0B7A53 · 제목 '입금영수증' + '입금 완료/일부 입금' 배지 ·
        결제금액 · 하단 계좌번호 줄은 accountText 가 있어도 절대 그리지 않는다 */
@@ -904,13 +904,13 @@
     txtR(g, '033) 342-2290', p(559), p(80.5), p(14.5), '700', ink);
     hline(g, X0, X1, p(97), ink, p(2.2));
 
-    /* ── 맨 위 큰 박스: 입금영수증은 '결제금액'(받은 금액), 일반 명세표는 '총미수금' ── */
+    /* ── 맨 위 큰 박스: 입금영수증은 '결제금액'(받은 금액), 일반 명세표는 '정산금액' ── */
     fillRR(g, X0, p(114), CW, p(72), p(11), accent);
     if (receipt) {
       txtL(g, '결제금액', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
       heroAmount(g, money(m.paid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
     } else {
-      txtL(g, '총미수금', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
+      txtL(g, '정산금액', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
       heroAmount(g, money(m.unpaid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
     }
 
@@ -1002,9 +1002,9 @@
       ['합계', money(m.total)],
       ['전미수금', money(m.prev)],
       ['결제금액', money(m.paid)],
-      ['총미수금', money(m.unpaid)]
+      ['정산금액', money(m.unpaid)]
     ];
-    /* 강조 칸 — 입금영수증은 결제금액 칸 초록 바탕 + 초록 글씨, 일반 명세표는 총미수금 값을 남색으로 */
+    /* 강조 칸 — 입금영수증은 결제금액 칸 초록 바탕 + 초록 글씨, 일반 명세표는 정산금액 값을 남색으로 */
     if (receipt) {
       g.save();
       rrPath(g, X0, sy, gridW, sh, p(10));
@@ -1432,7 +1432,7 @@
       '  <label>전미수금<input type="text" inputmode="numeric" id="invPrev"></label>' +
       '  <label>결제금액<input type="text" inputmode="numeric" id="invPaid"></label>' +
       '</div>' +
-      '<div class="inv-calc">총미수금 <b id="invUnpaid">0</b> 원</div>' +
+      '<div class="inv-calc">정산금액 <b id="invUnpaid">0</b> 원</div>' +
       '<button type="button" class="inv-reset" id="invReset">처음 값으로 되돌리기</button>';
     renderItems();
   }
@@ -1527,7 +1527,7 @@
     if (ui.kind === 'receipt') {
       return name + ' · ' + ui.model.date + ' · 결제금액 ' + money(ui.model.paid) + '원';
     }
-    return name + ' · ' + ui.model.date + ' · 총미수금 ' + money(ui.model.unpaid) + '원';
+    return name + ' · ' + ui.model.date + ' · 정산금액 ' + money(ui.model.unpaid) + '원';
   }
 
   function updateHead() {
