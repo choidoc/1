@@ -1451,8 +1451,14 @@ function visitSuggest() {
     var lyDateS = ly[c.code] || '';
     if (!isLow && !lyDateS) continue;
 
-    var last = c.lastCheck || '';
-    if (c.lastReadingDate && c.lastReadingDate > last) last = c.lastReadingDate;
+    /* 마지막 방문일 — 실제 체크한 날과 V020 검침일(그 달 말일로 적히는 정산 관례) 중 실제 날짜.
+       웹앱·미니앱 lastVisit 과 같은 규칙 (2026-12-27 v1.4.48 — 재배포해야 웹앱 방문 추천에 반영).
+       1) 아직 오지 않은 날(예 12-31)이면 검침일을 버린다
+       2) 같은 달에 최근체크일 <= 최근검침일이면 검침일은 말일 정산일 → 실제 체크일을 쓴다 */
+    var lc = c.lastCheck || '', rd = c.lastReadingDate || '';
+    if (rd && rd > today) rd = '';
+    if (lc && rd && lc <= rd && lc.slice(0, 7) === rd.slice(0, 7)) rd = '';
+    var last = (lc && rd) ? (lc >= rd ? lc : rd) : (lc || rd);
     var days = null;
     if (last) {
       var p = last.split('-');

@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.47';
+  var VERSION = '1.4.48';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -693,13 +693,38 @@
     return v.toLocaleString('ko-KR');
   }
 
+  /* 마지막 방문일 — 실제 체크한 날(최근체크일)과 V020 검침일 중 실제 날짜.
+     V020 최근검침일은 월말 정산 관례로 그 달 말일(예 12-31)로 적히므로 (v1.4.48)
+       1) 아직 오지 않은 날이면 버린다 (말일은 실제 방문일이 아니다)
+       2) 같은 달에 최근체크일 <= 최근검침일이면 검침일은 말일 정산일 → 실제 체크일을 쓴다
+          (월말이 지난 뒤에도 실제 날짜가 유지된다)
+       3) 둘 다 없으면 이 거래처의 체크 기록 중 오늘 이하 가장 최근 날짜 */
   function lastVisit(c) {
-    // 현장 체크일과 V020 검침일 중 더 최근 것을 마지막 방문으로 봅니다
-    var a = parseDate(c.lastCheck), b = parseDate(c.lastReadingDate);
-    if (a && b) return a >= b ? { date: c.lastCheck, source: 'check' } : { date: c.lastReadingDate, source: 'reading' };
-    if (a) return { date: c.lastCheck, source: 'check' };
-    if (b) return { date: c.lastReadingDate, source: 'reading' };
+    var today = todayISO();
+    var a = parseDate(c.lastCheck) ? isoFromAny(c.lastCheck) : '';
+    var b = parseDate(c.lastReadingDate) ? isoFromAny(c.lastReadingDate) : '';
+    if (b && b > today) b = '';
+    if (a && b && a <= b && a.slice(0, 7) === b.slice(0, 7)) b = '';
+    if (a && b) return a >= b ? { date: a, source: 'check' } : { date: b, source: 'reading' };
+    if (a) return { date: a, source: 'check' };
+    if (b) return { date: b, source: 'reading' };
+    var best = '';
+    (state.checks || []).forEach(function (x) {
+      if (!x || String(x.code) !== String(c.code)) return;
+      if (!parseDate(x.date)) return;
+      var d = isoFromAny(x.date);
+      if (d && d <= today && d > best) best = d;
+    });
+    if (best) return { date: best, source: 'check' };
     return { date: '', source: '' };
+  }
+
+  /* 상세 '최근 검침' 날짜 — V020 검침일이 그 달 말일 정산일로 적혀 있으면 실제 체크한 날 (v1.4.48) */
+  function readingDateOf(c) {
+    var rd = parseDate(c.lastReadingDate) ? isoFromAny(c.lastReadingDate) : '';
+    var ck = parseDate(c.lastCheck) ? isoFromAny(c.lastCheck) : '';
+    if (ck && rd && ck <= rd && ck.slice(0, 7) === rd.slice(0, 7)) return ck;
+    return rd || ck || '';
   }
 
   function isStopped(c) { return String(c.note || '').indexOf('거래중지') >= 0; }
@@ -825,11 +850,12 @@
   function dueInfo(c) {
     var lv = lastVisit(c);
     var days = daysSince(lv.date);
-    if (days === null) return { days: null, cls: 'none', text: '기록 없음', date: '' };
+    if (days === null) return { days: null, cls: 'none', text: '기록 없음', date: '', source: '' };
+    if (days < 0) days = 0;        /* v1.4.48 — 미래 날짜가 와도 음수(D+-)를 보이지 않는다 */
     var text = 'D+' + days;
-    if (days <= 7) return { days: days, cls: 'fresh', text: text, date: lv.date };
-    if (days <= DUE_DAYS) return { days: days, cls: 'mid', text: text, date: lv.date };
-    return { days: days, cls: 'late', text: text, date: lv.date };
+    if (days <= 7) return { days: days, cls: 'fresh', text: text, date: lv.date, source: lv.source };
+    if (days <= DUE_DAYS) return { days: days, cls: 'mid', text: text, date: lv.date, source: lv.source };
+    return { days: days, cls: 'late', text: text, date: lv.date, source: lv.source };
   }
 
   /* 🚚 v1.4.33 — 최근잔량 숫자(0~100). 비어 있으면 null (0%는 숫자로 본다) */
@@ -1330,7 +1356,7 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' +
       (due.date
         ? '마지막 <b style="font-weight:800;color:var(--text)">' + esc(fmtDateShort(due.date)) + '</b>' +
-          '<span class="sep">·</span><span class="muted">' + (due.source === 'reading' ? '검침일' : '체크일') + '</span>' +
+          '<span class="sep">·</span><span class="muted">' + ((c.kind === '매달' || due.source === 'reading') ? '검침일' : '체크일') + '</span>' +
           (due.days !== null ? '<span class="sep">·</span><span class="muted">' + due.days + '일 전</span>' : '')
         : '<span class="muted">방문 기록 없음</span>') +
       '</div>';
@@ -2658,7 +2684,8 @@
     if (c.phone) html += row('연락처', c.phone);
     if (c.contactNote) html += row('용도 · 담당', c.contactNote);
     if (c.rawName) html += row('장부 원문', c.rawName);
-    html += row('최근 검침', (c.lastReadingDate ? fmtDateKo(c.lastReadingDate) : '—') + (c.lastReading !== '' && c.lastReading != null ? ' · ' + fmtNum(c.lastReading) : ''));
+    var rdate = readingDateOf(c);
+    html += row('최근 검침', (rdate ? fmtDateKo(rdate) : '—') + (c.lastReading !== '' && c.lastReading != null ? ' · ' + fmtNum(c.lastReading) : ''));
     html += row('최근 체크', c.lastCheck ? fmtDateKo(c.lastCheck) : '—');
     if (c.unitPrice !== '' && c.unitPrice != null) {
       var pKg = pressureInfo(c);

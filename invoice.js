@@ -388,6 +388,17 @@
       curDate = cleanDate(latestChk.date);
       prev = nz(c.lastReading);
       prevDate = cleanDate(c.lastReadingDate) || '';
+      /* 전월 검침일도 실제 검침한 날로 (v1.4.48) — 이번 검침(latestChk)보다 이전 기록 중
+         지침이 전월 검침(prev)과 같은 가장 최근 기록의 날짜 (없으면 종전 그대로) */
+      if (prev != null) {
+        var chkCd = cleanDate(latestChk.date);
+        for (var ci = 0; ci < meterChecks.length; ci++) {
+          var cmc = meterChecks[ci];
+          var cmcd = cleanDate(cmc.date);
+          if (!cmcd || cmcd >= chkCd) continue;
+          if (nz(cmc.meter) === prev) { prevDate = cmcd; break; }
+        }
+      }
       usage = (cur != null && prev != null) ? round3(cur - prev) : null;
       price = nz(c.unitPrice) || (latestVol ? nz(latestVol.price) : null) || null;
       amount = (usage != null && price != null && price > 0) ? Math.round(usage * price) : null;
@@ -407,6 +418,12 @@
       }
       if (!(price != null && price > 0) && amount != null && usage) price = Math.round(amount / usage);
       if (amount == null && usage != null && price != null) amount = Math.round(usage * price);
+      /* 금월 검침일이 월말 정산일(예 12-31)로 적혀 있으면, 같은 지침을 실제로 검침한
+         최근 체크일(예 12-27)을 검침일로 쓴다 (v1.4.48) */
+      if (latestChk && cur != null) {
+        var lcd = cleanDate(latestChk.date);
+        if (lcd && nz(latestChk.meter) === cur && lcd <= curDate && lcd.slice(0, 7) === curDate.slice(0, 7)) curDate = lcd;
+      }
       prevVol = volSales[1] || null;
       if (prevVol) prevDate = cleanDate(prevVol.date);
       else prevDate = cleanDate(c.lastReadingDate) || '';
