@@ -1,9 +1,26 @@
 /* =====================================================================
-   서원가스 거래명세표 — 표준 양식을 Canvas로 그리고, 미리보기·수정·
-   공유·저장까지 맡는 공용 모듈.
+   서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
+   맡는 공용 모듈 (v1.4.46 · 2026-12-27 개편).
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
-   양식 원본: templates/거래명세표_양식_규격.md + attachments/2026-12-06 사진 2장
+
+   두 가지 모드 (위쪽 탭 [요금청구서] [입금영수증]) — 2026-12-27 사용자 최종 확정:
+     · bill    = 요금청구서 — templates/서원가스_가스요금_청구서/ 양식
+                 (문서 제목 '가스사용료 청구서' · 남색 #0A3D91 · 검침 3칸 · 전월 띠 2줄 ·
+                  LPG 가스요금 내역 3줄: {월}월 사용금액 · 전월 미수금 · 정산금액 ·
+                  기본료·연체료 없음 · 납부 마감일 띠)
+     · receipt = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
+                 (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
+                  하단 계좌번호 줄 절대 없음)
+   (구 '거래명세표' 미수 품목형 '청구서' 탭은 2026-12-27 사용자 요청으로 UI 에서 뺐다.)
+
+   기본 선택: 매달(체적) 거래처·미수 상태 → 요금청구서 ·
+              일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증
+
+   보안 규칙(v1.4.43 유지): 입금계좌 문구는 공개 저장소에 두지 않는다.
+   앱(app.js)이 열기 전에 window.SWGAS_SUPPLIER = { account: state.meta.accountText } 로
+   채워 주고, 비어 있으면 요금청구서의 입금 계좌 박스를 그리지 않는다.
+   입금영수증은 accountText 가 있어도 계좌번호를 절대 그리지 않는다.
    ===================================================================== */
 (function (window, document) {
   'use strict';
@@ -20,7 +37,7 @@
 
   /* 입금계좌 문구는 공개 저장소에 두지 않는다 (v1.4.43).
      앱(app.js)이 명세표를 열기 전에 window.SWGAS_SUPPLIER = { account: state.meta.accountText } 로 채워 준다.
-     값이 비어 있으면 명세표에 계좌 줄을 그리지 않는다. */
+     값이 비어 있으면 계좌 줄·입금 계좌 박스를 그리지 않는다. */
   function accountText() {
     var s = window.SWGAS_SUPPLIER;
     return (s && typeof s.account === 'string') ? s.account.trim() : '';
@@ -30,9 +47,31 @@
   var PRICE = { '20kg': 58000, '10kg': 33000, '50kg': 140000 };
 
   var FONT = '"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif';
-  var BLUE = '#1417c4';
-  var BLUE_SOFT = '#eceeff';
-  var INK = '#141414';
+
+  /* 새 디자인 언어 색 (2026-12-27 통일) */
+  var C = {
+    navy: '#0A3D91', navyTint: '#EEF2FB',      /* 요금 청구서 · 청구서 */
+    green: '#0B7A53', greenTint: '#E7F5EE',    /* 입금표 (입금 완료) */
+    ink: '#0F172A', gray: '#4A515A',
+    line: '#D1D5DB', lineSoft: '#E5E7EB',
+    pale: '#F9FAFC', paleBorder: '#D3D4D9', prevSep: '#DFE2E8',
+    dash: '#9AA1AB', red: '#B42318', pink: '#FDECE9'
+  };
+
+  var KINDS = [
+    { key: 'bill', label: '요금청구서', title: '가스사용료 청구서' },
+    { key: 'receipt', label: '입금영수증', title: '입금영수증' }
+  ];
+  function kindLabel(k) {
+    for (var i = 0; i < KINDS.length; i++) if (KINDS[i].key === k) return KINDS[i].label;
+    return '요금청구서';
+  }
+
+  /* pt → CSS px (A4 595.5pt × 842.25pt = 794 × 1123 px) */
+  var K = 4 / 3;
+  function p(v) { return v * K; }
+  var PAGE_W = Math.round(p(595.5));   /* 794 */
+  var PAGE_H = Math.round(p(842.25));  /* 1123 */
 
   /* ── 작은 도우미 ─────────────────────────────────────────────── */
 
@@ -50,12 +89,35 @@
     return isFinite(n) ? n : 0;
   }
 
+  /* 빈칸은 null, 숫자가 있으면 숫자 */
+  function nz(v) {
+    if (v === '' || v == null) return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var s = String(v).replace(/[^0-9.\-]/g, '');
+    if (s === '' || s === '-' || s === '.') return null;
+    var n = parseFloat(s);
+    return isFinite(n) ? n : null;
+  }
+
   function money(n) {
     n = Math.round(num(n));
     var neg = n < 0;
     var s = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return (neg ? '-' : '') + s;
   }
+
+  /* 사용량처럼 소수(6.5)가 있을 수 있는 숫자 — 천 단위 콤마 */
+  function qtyNum(v) {
+    var n = nz(v);
+    if (n == null) return '';
+    if (Math.abs(n - Math.round(n)) < 1e-9) return money(Math.round(n));
+    var s = (Math.round(n * 1000) / 1000).toString();
+    var parts = s.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  }
+  function wonText(v) { var n = nz(v); return n == null ? '' : money(n) + '원'; }
+  function round3(n) { return Math.round(n * 1000) / 1000; }
 
   function cleanDate(v) {
     var s = String(v == null ? '' : v);
@@ -89,7 +151,7 @@
     return out;
   }
 
-  /* 매출 한 줄 → 명세표 품목 */
+  /* 매출 한 줄 → 청구서 품목 */
   function saleToItem(t) {
     var name = String((t && t.item) || '').trim();
     var spec = String((t && t.spec) || '').trim();
@@ -105,7 +167,7 @@
 
   function blankItem() { return { name: '', spec: '', qty: '', price: '', amount: 0 }; }
 
-  /* 매달(체적) 거래처 — 장부에 저장된 체적단가를 빈 명세표의 기본 단가로.
+  /* 매달(체적) 거래처 — 장부에 저장된 체적단가를 빈 청구서의 기본 단가로.
      예: unitPrice 5,180 · priceBasis "2026-11-30 저압" → 저압 / m³ / 5,180 */
   function volumeBlankItem(c) {
     var price = num(c && c.unitPrice);
@@ -127,7 +189,65 @@
 
   function nameOf(v) { return String(v == null ? '' : v).trim(); }
 
-  /* ── 명세표 모델 만들기 ──────────────────────────────────────────
+  /* 체적(매달) 매출 줄인지 — 규격 m³ 또는 품명 저압/준저압 */
+  function isVolumeTx(t) {
+    var sp = String((t && t.spec) || '').replace(/\s/g, '').toLowerCase();
+    if (sp === 'm³' || sp === 'm3' || sp === '㎥') return true;
+    return /저압/.test(String((t && t.item) || ''));
+  }
+
+  /* 체적 매출 한 줄의 사용량 — 수량 칸이 비면 메모의 '전~후' 지침 차이로 계산 */
+  function txQty(t) {
+    var q = nz(t && t.qty);
+    if (q != null) return q;
+    var r = parseRange(t && t.memo);
+    if (r) return round3(r.b - r.a);
+    return null;
+  }
+
+  /* 메모 "6411~6469" → { a: 6411, b: 6469 } */
+  function parseRange(memo) {
+    var m = String(memo || '').match(/(-?\d+(?:\.\d+)?)\s*~\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    return { a: parseFloat(m[1]), b: parseFloat(m[2]) };
+  }
+
+  function ymdParts(iso) {
+    var m = cleanDate(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
+  }
+
+  /* '2026-12-27' → '12월 27일', 빈 값 → '__월 __일' */
+  function fmtMeterDate(iso) {
+    var q = ymdParts(iso);
+    if (!q) return '__월 __일';
+    return q.m + '월 ' + q.d + '일';
+  }
+
+  /* '2027-01-31' → '2027년 1월 31일(일)' */
+  var WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
+  function fmtBillDate(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    if (s.indexOf('년') >= 0) return s;
+    var q = ymdParts(s);
+    if (!q) return s;
+    var d = new Date(q.y, q.m - 1, q.d);
+    return q.y + '년 ' + q.m + '월 ' + q.d + '일(' + WEEKDAY_KO[d.getDay()] + ')';
+  }
+
+  /* 다음 달 말일 ISO — 2026-12-27 → 2027-01-31 */
+  function nextMonthEnd(iso) {
+    var q = ymdParts(iso) || ymdParts(todayISO());
+    if (!q) return '';
+    var y = q.y, m = q.m + 1;
+    if (m > 12) { m = 1; y += 1; }
+    var last = new Date(y, m, 0).getDate();
+    return y + '-' + pad2(m) + '-' + pad2(last);
+  }
+
+  /* ── 청구서/입금표 모델 만들기 ────────────────────────────────────
      기본값은 가장 최근 매출일의 매출 줄. 그 뒤에 체크(용기 교체)가 있으면
      그 체크의 용기 기록으로 줄을 만들고 날짜를 체크일로 잡는다.       */
   function buildModel(customer, transactions, checks, today) {
@@ -182,7 +302,7 @@
     var total = sumAmount(items);
     var unpaidNow = num(c.unpaid);
 
-    /* 매출 장부에 아직 안 올라간 용기 교체(체크)에서 만든 명세표는
+    /* 매출 장부에 아직 안 올라간 용기 교체(체크)에서 만든 청구서는
        이번 금액이 미수금에 들어 있지 않으므로 그대로 더한다. */
     var prev, unpaid;
     if (fromCheck) {
@@ -193,7 +313,7 @@
       unpaid = unpaidNow;
     }
 
-    return {
+    var m = {
       date: date,
       serial: serialFor(date),
       customer: {
@@ -215,13 +335,160 @@
       total: total,
       prev: prev,        /* 전미수금 */
       paid: paid,        /* 결제금액 */
-      unpaid: unpaid     /* 총미수금 */
+      unpaid: unpaid,    /* 총미수금 */
+      kind: nameOf(c.kind),
+      mode: 'bill'
     };
+
+    /* 요금 청구서(매달·체적 검침) 값 */
+    m.bill = buildBill(c, sales, cks, tx, unpaidNow, today, fromCheck);
+    m.isVolume = String(c.kind || '') === '매달' || !!num(c.unitPrice) || !!m.bill.hasVolume;
+    return m;
+  }
+
+  /* ── 요금 청구서 데이터 (검침·사용량·전월 띠·마감일) ───────────── */
+  function buildBill(c, sales, cks, tx, unpaidNow, today, fromCheck) {
+    var volSales = sales.filter(isVolumeTx).slice().sort(function (a, b) {
+      var da = cleanDate(a.date), db = cleanDate(b.date);
+      if (da !== db) return da < db ? 1 : -1;
+      return num(b.row) - num(a.row);
+    });
+    var meterChecks = (cks || []).filter(function (x) {
+      return x && cleanDate(x.date) && nz(x.meter) != null;
+    }).slice().sort(function (a, b) {
+      var da = cleanDate(a.date), db = cleanDate(b.date);
+      return da < db ? 1 : da > db ? -1 : 0;
+    });
+
+    var latestVol = volSales[0] || null;
+    var latestChk = meterChecks[0] || null;
+    var useChk = !!(latestChk && (!latestVol || cleanDate(latestChk.date) > cleanDate(latestVol.date)));
+
+    var cur = null, prev = null, curDate = '', prevDate = '', usage = null, price = null, amount = null;
+    var fromLedger = false, prevVol = null;
+
+    if (useChk) {
+      cur = nz(latestChk.meter);
+      curDate = cleanDate(latestChk.date);
+      prev = nz(c.lastReading);
+      prevDate = cleanDate(c.lastReadingDate) || '';
+      usage = (cur != null && prev != null) ? round3(cur - prev) : null;
+      price = nz(c.unitPrice) || (latestVol ? nz(latestVol.price) : null) || null;
+      amount = (usage != null && price != null && price > 0) ? Math.round(usage * price) : null;
+      prevVol = latestVol;   /* 장부의 최신 체적 매출은 지난달 것 */
+    } else if (latestVol) {
+      fromLedger = true;
+      curDate = cleanDate(latestVol.date);
+      usage = txQty(latestVol);
+      price = nz(latestVol.price) || nz(c.unitPrice) || null;
+      amount = nz(latestVol.amount);
+      var r = parseRange(latestVol.memo);
+      if (r) {
+        prev = r.a; cur = r.b;
+      } else {
+        prev = nz(c.lastReading);
+        cur = (prev != null && usage != null) ? round3(prev + usage) : null;
+      }
+      if (!(price != null && price > 0) && amount != null && usage) price = Math.round(amount / usage);
+      if (amount == null && usage != null && price != null) amount = Math.round(usage * price);
+      prevVol = volSales[1] || null;
+      if (prevVol) prevDate = cleanDate(prevVol.date);
+      else prevDate = cleanDate(c.lastReadingDate) || '';
+    } else {
+      prev = nz(c.lastReading);
+      curDate = cleanDate(c.lastReadingDate) || today;
+      prevDate = cleanDate(c.lastReadingDate) || '';
+      price = nz(c.unitPrice) || null;
+    }
+
+    /* 전월 사용량 띠 (두 줄) — 품목: 1행 검침 start → end · 사용량 ㎥ / 2행 단가 · 사용금액 */
+    var pm = { start: null, end: null, usage: null, price: null, amount: null };
+    if (prevVol) {
+      var pr = parseRange(prevVol.memo);
+      if (pr) { pm.start = pr.a; pm.end = pr.b; }
+      pm.usage = txQty(prevVol);
+      pm.price = nz(prevVol.price) || nz(c.unitPrice) || null;
+      pm.amount = nz(prevVol.amount);
+      if (pm.amount == null && pm.usage != null && pm.price != null) pm.amount = Math.round(pm.usage * pm.price);
+      if (pm.amount != null && pm.usage && !(pm.price > 0)) pm.price = Math.round(pm.amount / pm.usage);
+    }
+
+    /* 월 표기 — 금월 검침일의 달 (예: 2026-12-27 → 2026년 12월분) */
+    var q = ymdParts(curDate) || ymdParts(today);
+    var monthLabel = '', monthNo = 0, prevMonthNo = 0;
+    if (q) {
+      monthNo = q.m;
+      prevMonthNo = q.m === 1 ? 12 : q.m - 1;
+      monthLabel = q.y + '년 ' + q.m + '월분';
+    }
+
+    /* 전월 미수금 · 정산금액 */
+    var paidOnDate = 0;
+    (tx || []).forEach(function (t) {
+      if (t && String(t.type || '').indexOf('수금') >= 0 && cleanDate(t.date) === curDate) paidOnDate += num(t.amount);
+    });
+    var prevUnpaid;
+    if (fromCheck || useChk) prevUnpaid = unpaidNow;
+    else if (fromLedger) prevUnpaid = Math.max(0, unpaidNow - (amount || 0) + paidOnDate);
+    else prevUnpaid = unpaidNow;
+
+    var dueDate = nextMonthEnd(curDate || today);
+    var basis = String(c.priceBasis || '');
+    var pressure = basis.indexOf('준저압') >= 0 ? '준저압' : '저압';
+
+    var b = {
+      monthLabel: monthLabel,
+      monthNo: monthNo,
+      prevMonthNo: prevMonthNo,
+      cur: cur == null ? '' : cur,
+      prev: prev == null ? '' : prev,
+      curDate: curDate,
+      prevDate: prevDate,
+      usage: usage == null ? '' : usage,
+      price: price == null ? '' : price,
+      usageAmount: amount,
+      prevUnpaid: prevUnpaid,
+      total: (amount != null || prevUnpaid) ? (amount || 0) + prevUnpaid : null,
+      noAmount: false,          /* 사용자가 체크한 '금액없음' */
+      noAmt: false,             /* 실제 적용 (단가 없음 포함) */
+      dueDate: dueDate,
+      pressure: pressure,
+      fromLedger: fromLedger || fromCheck || useChk,
+      hasVolume: volSales.length > 0 || useChk,
+      pm: pm
+    };
+    return recalcBill(b);
+  }
+
+  function recalcBill(b) {
+    if (!b) return b;
+    b.cur = b.cur === null || b.cur === undefined ? '' : b.cur;
+    b.prev = b.prev === null || b.prev === undefined ? '' : b.prev;
+    b.price = b.price === null || b.price === undefined ? '' : b.price;
+    var cur = nz(b.cur), prev = nz(b.prev), price = nz(b.price);
+    var prevUnpaid = nz(b.prevUnpaid);
+    if (prevUnpaid == null) prevUnpaid = 0;
+    b.usage = (cur != null && prev != null) ? round3(cur - prev) : (b.usage === '' ? '' : nz(b.usage));
+    if (b.usage == null) b.usage = '';
+    var amount = null;
+    if (b.usage !== '' && price != null && price > 0) amount = Math.round(nz(b.usage) * price);
+    b.usageAmount = amount;
+    b.noAmt = !!b.noAmount || !(price != null && price > 0);
+    b.total = (amount != null || prevUnpaid) ? (amount || 0) + prevUnpaid : null;
+
+    var pm = b.pm || (b.pm = {});
+    var pp = nz(pm.price);
+    pm.price = pp == null ? '' : pp;
+    var pu = nz(pm.usage);
+    pm.usage = pu == null ? '' : pu;
+    pm.amount = (pu != null && pp != null && pp > 0) ? Math.round(pu * pp) : null;
+    return b;
   }
 
   function recalc(m) {
     m.total = sumAmount(m.items);
     m.tax = num(m.tax);
+    if (m.bill) recalcBill(m.bill);
     return m;
   }
 
@@ -229,323 +496,559 @@
     return JSON.parse(JSON.stringify(m));
   }
 
-  /* ── 양식 좌표 (A4 반쪽, 1240×가변) ───────────────────────────── */
-  var X = {
-    x0: 30, x1: 1210,
-    lblL: 71, valL: 130, dt: 289,
-    n2: 415, n3: 453, f1: 335, f2: 393,
-    sup: 619, supSub: 663, supVal: 722,
-    n2r: 1006, n3r: 1045, f1r: 925, f2r: 984,
-    pg: 1028,
-    tNo: 71, tName: 628, tSpec: 906, tQty: 993, tPrice: 1101,
-    sL1: 136, sV1: 310, sL2: 419, sV2: 593, sL3: 702, sV3: 875, sPer: 914
-  };
-  var Y0 = { t: 40, h1: 75, h2: 110, reg: 158, nm: 205, ad: 254, tel: 301, hd: 336 };
-  var ROW_H = 32.583;
-  var FORM_W = 1240;
+  /* 기본 탭: 매달/체적 거래처·미수 상태 → 요금청구서 · 일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증 */
+  function defaultKind(customer, m) {
+    var c = customer || {};
+    var kind = String(c.kind || '');
+    if (kind === '매달' || kind.indexOf('체적') >= 0 || /volume/i.test(kind)) return 'bill';
+    if (m && (num(c.unitPrice) > 0 || (m.bill && m.bill.hasVolume))) return 'bill';
+    if (m && num(m.unpaid) <= 0 && num(m.paid) > 0) return 'receipt';
+    return 'bill';
+  }
+
+  /* ── Canvas 그리기 도우미 ──────────────────────────────────────── */
 
   function setFont(g, size, weight) { g.font = (weight || '400') + ' ' + size + 'px ' + FONT; }
 
   function fitFont(g, text, maxW, size, minSize, weight) {
     var s = size;
     setFont(g, s, weight);
-    while (s > minSize && g.measureText(text).width > maxW) {
+    while (s > minSize && g.measureText(String(text)).width > maxW) {
       s -= 0.5;
       setFont(g, s, weight);
     }
     return s;
   }
 
-  function center(g, text, x1, x2, y, size, weight, color) {
-    if (text === '' || text == null) return;
+  function measure(g, text, size, weight) {
     setFont(g, size, weight);
-    g.fillStyle = color || INK;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(String(text), (x1 + x2) / 2, y);
+    return g.measureText(String(text)).width;
   }
 
-  function left(g, text, x, y, size, weight, color) {
+  function txtL(g, text, x, cy, size, weight, color) {
     if (text === '' || text == null) return;
     setFont(g, size, weight);
-    g.fillStyle = color || INK;
+    g.fillStyle = color || C.ink;
     g.textAlign = 'left';
     g.textBaseline = 'middle';
-    g.fillText(String(text), x, y);
+    g.fillText(String(text), x, cy);
   }
 
-  function right(g, text, x, y, size, weight, color) {
+  function txtR(g, text, x, cy, size, weight, color) {
     if (text === '' || text == null) return;
     setFont(g, size, weight);
-    g.fillStyle = color || INK;
+    g.fillStyle = color || C.ink;
     g.textAlign = 'right';
     g.textBaseline = 'middle';
-    g.fillText(String(text), x, y);
+    g.fillText(String(text), x, cy);
   }
 
-  /* 글자 사이를 띄워 가운데 (제목 "거 래 명 세 표") */
-  function spaced(g, text, cx, cy, size, gap, weight, color) {
-    var chars = String(text).split('');
+  function txtC(g, text, cx, cy, size, weight, color) {
+    if (text === '' || text == null) return;
     setFont(g, size, weight);
-    var widths = chars.map(function (ch) { return g.measureText(ch).width; });
-    var w = widths.reduce(function (a, b) { return a + b; }, 0) + gap * (chars.length - 1);
-    var x = cx - w / 2;
-    g.fillStyle = color || INK;
+    g.fillStyle = color || C.ink;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(text), cx, cy);
+  }
+
+  /* 둥근 사각형 경로 (roundRect 미지원 WebView 도 있어서 직접 그림) */
+  function rrPath(g, x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.arcTo(x + w, y, x + w, y + r, r);
+    g.lineTo(x + w, y + h - r);
+    g.arcTo(x + w, y + h, x + w - r, y + h, r);
+    g.lineTo(x + r, y + h);
+    g.arcTo(x, y + h, x, y + h - r, r);
+    g.lineTo(x, y + r);
+    g.arcTo(x, y, x + r, y, r);
+    g.closePath();
+  }
+
+  function fillRR(g, x, y, w, h, r, color) {
+    rrPath(g, x, y, w, h, r);
+    g.fillStyle = color;
+    g.fill();
+  }
+
+  function strokeRR(g, x, y, w, h, r, color, lw) {
+    rrPath(g, x, y, w, h, r);
+    g.strokeStyle = color;
+    g.lineWidth = lw;
+    g.stroke();
+  }
+
+  function hline(g, x1, x2, y, color, lw) {
+    g.beginPath();
+    g.moveTo(x1, y);
+    g.lineTo(x2, y);
+    g.strokeStyle = color;
+    g.lineWidth = lw;
+    g.stroke();
+  }
+
+  function vline(g, x, y1, y2, color, lw) {
+    g.beginPath();
+    g.moveTo(x, y1);
+    g.lineTo(x, y2);
+    g.strokeStyle = color;
+    g.lineWidth = lw;
+    g.stroke();
+  }
+
+  /* 한 칸: 회색 작은 라벨 + 값 (값이 없으면 –) */
+  function field(g, x, cy, maxW, label, value, opt) {
+    opt = opt || {};
+    var ls = p(9.6), vs = p(10.8);
+    setFont(g, ls, '400');
+    var lw = g.measureText(label).width;
+    g.fillStyle = C.gray;
     g.textAlign = 'left';
     g.textBaseline = 'middle';
-    chars.forEach(function (ch, i) {
-      g.fillText(ch, x, cy);
-      x += widths[i] + gap;
-    });
+    g.fillText(label, x, cy);
+    var vx = x + lw + p(6);
+    var avail = maxW - lw - p(6);
+    if (value === '' || value == null) {
+      txtL(g, '\u2013', vx, cy, vs, '400', C.dash);
+      return;
+    }
+    var size = fitFont(g, value, avail, vs, p(8), opt.bold ? '700' : '400');
+    txtL(g, String(value), vx, cy, size, opt.bold ? '700' : '400', C.ink);
   }
 
-  /* 세로 한 글자씩 (공급받는자 / 공급자 / 인수자) */
-  function vertical(g, text, cx, cy, size, step, weight, color) {
-    var chars = String(text).split('');
-    setFont(g, size, weight);
-    g.fillStyle = color || INK;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    var start = cy - (step * (chars.length - 1)) / 2;
-    chars.forEach(function (ch, i) { g.fillText(ch, cx, start + step * i); });
+  /* 히어로 큰 금액: 숫자 + 단위(원/㎥) — 오른쪽 정렬, 밑선 맞춤 */
+  function heroAmount(g, numText, unit, rightX, cy, numSize, unitSize, color) {
+    if (unit) {
+      var uw = measure(g, unit, unitSize, '800');
+      txtR(g, unit, rightX, cy + (numSize - unitSize) * 0.36, unitSize, '800', color);
+      txtR(g, numText, rightX - uw - p(1), cy, numSize, '800', color);
+    } else {
+      txtR(g, numText, rightX, cy, numSize, '800', color);
+    }
   }
 
-  /* 두 줄 라벨 (등록/번호, 전화/번호 …) */
-  function twoLine(g, a, b, cx, cy, size) {
-    setFont(g, size, '400');
-    g.fillStyle = INK;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(a, cx, cy - 8.5);
-    g.fillText(b, cx, cy + 8.5);
-  }
-
-  /* ── 양식 그리기 ─────────────────────────────────────────────── */
-  function draw(cv, m, opt) {
+  /* ── ① 요금 청구서 (가스사용료 청구서) 그리기 ─────────────────── */
+  function drawBill(cv, m, opt) {
     opt = opt || {};
     var scale = opt.scale || 2;
     recalc(m);
+    var b = m.bill || {};
+    recalcBill(b);
 
-    var nrow = Math.max(12, m.items.length + 1);
-    var s1 = Y0.hd + nrow * ROW_H;
-    var s2 = s1 + 35;
-    var bot = s2 + 35;
-    var H = Math.round(bot + 84);
-
-    cv.width = Math.round(FORM_W * scale);
+    var W = PAGE_W, H = PAGE_H;
+    cv.width = Math.round(W * scale);
     cv.height = Math.round(H * scale);
     if (opt.css !== false) {
       cv.style.width = '100%';
       cv.style.height = 'auto';
     }
-
     var g = cv.getContext('2d');
     g.setTransform(scale, 0, 0, scale, 0, 0);
     g.fillStyle = '#ffffff';
-    g.fillRect(0, 0, FORM_W, H);
+    g.fillRect(0, 0, W, H);
 
-    /* ── 연한 남색 칸 (표 머리 · 집계 라벨 · 인수자) ─────────── */
-    g.fillStyle = BLUE_SOFT;
-    /* v1.4.42 — 표 머리 띠는 왼쪽 공급받는자·가운데 공급자 세로 칸 자리까지 가로 전체로 이어 칠한다
-       (세로 라벨 글씨는 그 위 Y0.h2~Y0.tel 안에 있어 띠에 가려지지 않는다) */
-    g.fillRect(X.x0, Y0.tel, X.x1 - X.x0, Y0.hd - Y0.tel);
-    g.fillRect(X.x0, s1, X.sL1 - X.x0, 35);
-    g.fillRect(X.x0, s2, X.sL1 - X.x0, 35);
-    g.fillRect(X.sV1, s1, X.sL2 - X.sV1, 35);
-    g.fillRect(X.sV1, s2, X.sL2 - X.sV1, 35);
-    g.fillRect(X.sV2, s1, X.sL3 - X.sV2, 35);
-    g.fillRect(X.sV2, s2, X.sL3 - X.sV2, 35);
-    g.fillRect(X.sV3, s1, X.sPer - X.sV3, 70);
+    var navy = C.navy, tint = C.navyTint, ink = C.ink, gray = C.gray;
+    var X0 = p(36), X1 = p(559.5), CW = X1 - X0;
 
-    /* ── 줄 ─────────────────────────────────────────────────── */
-    g.strokeStyle = BLUE;
-    g.lineCap = 'butt';
+    var acct = accountText();
+    /* 입금 계좌 박스가 없으면(계좌 문구 비어 있음) 그 아래 내용을 위로 당긴다 */
+    var dy = acct ? 0 : -(375.25 - 254);
 
-    function hl(y, x1, x2, w) {
-      g.beginPath();
-      g.moveTo(x1, y);
-      g.lineTo(x2, y);
-      g.lineWidth = w || 1.1;
-      g.stroke();
+    var custName = (m.customer && m.customer.name) || '';
+    var custAddr = (m.customer && m.customer.addr) || '';
+
+    /* 상단 머리글 */
+    txtL(g, b.monthLabel || '', X0, p(40), p(14), '700', navy);
+    txtL(g, '가스사용료 청구서', X0, p(68), p(30), '800', ink);
+    txtR(g, '서원가스', p(559), p(52.5), p(16.5), '800', ink);
+    txtR(g, '033) 342-2290', p(559), p(75), p(16.8), '700', ink);
+    hline(g, X0, X1, p(94.35), ink, p(2.2));
+
+    /* 수신자 */
+    var nameText = custName ? custName + ' 님' : '고객 님';
+    txtL(g, nameText, p(36.5), p(124.6), p(21), '800', ink);
+    var nw = measure(g, nameText, p(21), '800');
+    if (b.pressure) txtL(g, '(' + b.pressure + ')', p(36.5) + nw + p(5), p(127.6), p(12.4), '400', gray);
+    var addrSize = fitFont(g, custAddr, CW, p(12.8), p(9), '400');
+    txtL(g, custAddr, X0, p(147), addrSize, '400', gray);
+
+    /* 정산금액 (네이비 박스) */
+    fillRR(g, X0, p(167), CW, p(66.25), p(11), navy);
+    if (b.noAmt) {
+      txtL(g, '이번 달 사용량', p(57.4), p(198.9), p(18.5), '700', '#ffffff');
+      heroAmount(g, b.usage === '' ? '\u2013' : qtyNum(b.usage), '㎥', p(539.3), p(203.4), p(42.2), p(22.3), '#ffffff');
+    } else {
+      txtL(g, '정산금액', p(57.4), p(201.5), p(18.5), '700', '#ffffff');
+      heroAmount(g, b.total == null ? '' : money(b.total), '원', p(539.3), p(203.4), p(42.2), p(22.3), '#ffffff');
     }
-    function vl(x, y1, y2, w) {
-      g.beginPath();
-      g.moveTo(x, y1);
-      g.lineTo(x, y2);
-      g.lineWidth = w || 1.1;
-      g.stroke();
+
+    /* 입금 계좌 박스 — 계좌 문구가 있을 때만 (공개 저장소에 계좌번호를 두지 않는다) */
+    if (acct) {
+      fillRR(g, X0, p(247), CW, p(114.75), p(11), tint);
+      strokeRR(g, X0, p(247), CW, p(114.75), p(11), navy, p(2.25));
+      txtL(g, '입금 계좌', p(57.45), p(266), p(13.5), '700', navy);
+      var asize = fitFont(g, acct, CW - p(43), p(27), p(13), '800');
+      txtL(g, acct, p(57.75), p(294.65), asize, '800', ink);
+      txtL(g, '※ 입금하실 때 상호와 이름을 꼭 입력해 주세요.', p(58.25), p(342.3), p(13), '700', C.red);
     }
 
-    hl(Y0.t, X.x0, X.x1, 1.8);
-    hl(Y0.h1, X.x0, X.dt, 1.1);
-    hl(Y0.h2, X.x0, X.x1, 1.8);
-    /* v1.4.40 — 세로 병합 칸(공급받는자 x0~lblL · 공급자 sup~supSub) 안에는 가로 구분선을 긋지 않는다 */
-    [Y0.reg, Y0.nm, Y0.ad, Y0.tel].forEach(function (y) {
-      hl(y, X.lblL, X.sup);
-      hl(y, X.supSub, X.x1);
-    });
-    hl(Y0.hd, X.x0, X.x1);
-    for (var i = 1; i < nrow; i++) hl(Y0.hd + i * ROW_H, X.x0, X.x1);
-    hl(s1, X.x0, X.x1);
-    /* v1.4.40 — 인수자 세로 칸(sV3~sPer)과 오른쪽 서명칸은 가로로 가르지 않고 한 칸으로 둔다 */
-    hl(s2, X.x0, X.sV3);
-    hl(bot, X.x0, X.x1, 1.8);
+    /* 검침 3칸 */
+    var mTop = p(375.25 + dy), mH = p(75.75), mW = p(150.25);
+    var bxs = [p(36), p(222.5), p(409)];
 
-    vl(X.x0, Y0.t, bot, 1.8);
-    vl(X.x1, Y0.t, bot, 1.8);
-    vl(X.dt, Y0.t, Y0.h2);
-    vl(X.pg, Y0.t, Y0.h2);
-
-    vl(X.lblL, Y0.h2, Y0.tel);
-    vl(X.valL, Y0.h2, Y0.tel);
-    vl(X.sup, Y0.h2, Y0.tel);
-    vl(X.supSub, Y0.h2, Y0.tel);
-    vl(X.supVal, Y0.h2, Y0.tel);
-    vl(X.n2, Y0.reg, Y0.nm);
-    vl(X.n3, Y0.reg, Y0.nm);
-    vl(X.n2r, Y0.reg, Y0.nm);
-    vl(X.n3r, Y0.reg, Y0.nm);
-    vl(X.f1, Y0.ad, Y0.tel);
-    vl(X.f2, Y0.ad, Y0.tel);
-    vl(X.f1r, Y0.ad, Y0.tel);
-    vl(X.f2r, Y0.ad, Y0.tel);
-
-    vl(X.tNo, Y0.hd, s1);
-    vl(X.tName, Y0.hd, s1);
-    vl(X.tSpec, Y0.hd, s1);
-    vl(X.tQty, Y0.hd, s1);
-    vl(X.tPrice, Y0.hd, s1);
-
-    vl(X.sL1, s1, bot);
-    vl(X.sV1, s1, bot);
-    vl(X.sL2, s1, bot);
-    vl(X.sV2, s1, bot);
-    vl(X.sL3, s1, bot);
-    vl(X.sV3, s1, bot);
-    vl(X.sPer, s1, bot);
-
-    /* ── 머리 ───────────────────────────────────────────────── */
-    var r1 = (Y0.t + Y0.h1) / 2;
-    var r2 = (Y0.h1 + Y0.h2) / 2;
-    center(g, '거래일자', X.x0, X.valL, r1, 15);
-    center(g, m.date, X.valL, X.dt, r1, 17);
-    center(g, '일련번호', X.x0, X.valL, r2, 15);
-    center(g, m.serial, X.valL, X.dt, r2, 17);
-
-    spaced(g, '거래명세표', 620, (Y0.t + Y0.h2) / 2, 46, 9, '800', BLUE);
-    left(g, '(공급받는자 보관용)', 802, (Y0.t + Y0.h2) / 2 + 2, 15);
-    center(g, '페이지 1 / 1', X.pg, X.x1, (Y0.t + Y0.h2) / 2, 17);
-
-    /* ── 공급받는자 ─────────────────────────────────────────── */
-    vertical(g, '공급받는자', (X.x0 + X.lblL) / 2, (Y0.h2 + Y0.tel) / 2, 15, 34);
-    twoLine(g, '등록', '번호', (X.lblL + X.valL) / 2, (Y0.h2 + Y0.reg) / 2, 12.5);
-    center(g, '상호', X.lblL, X.valL, (Y0.reg + Y0.nm) / 2, 13);
-    center(g, '주소', X.lblL, X.valL, (Y0.nm + Y0.ad) / 2, 13);
-    twoLine(g, '전화', '번호', (X.lblL + X.valL) / 2, (Y0.ad + Y0.tel) / 2, 12.5);
-    twoLine(g, '성', '명', (X.n2 + X.n3) / 2, (Y0.reg + Y0.nm) / 2, 12.5);
-    twoLine(g, '팩스', '번호', (X.f1 + X.f2) / 2, (Y0.ad + Y0.tel) / 2, 12.5);
-
-    var nmSize = fitFont(g, m.customer.name, X.n2 - X.valL - 22, 17, 11, '700');
-    left(g, m.customer.name, X.valL + 12, (Y0.reg + Y0.nm) / 2, nmSize, '700');
-    var addrSize = fitFont(g, m.customer.addr, X.sup - X.valL - 20, 15, 9.5);
-    left(g, m.customer.addr, X.valL + 10, (Y0.nm + Y0.ad) / 2, addrSize);
-    left(g, m.customer.tel, X.valL + 12, (Y0.ad + Y0.tel) / 2, 16);
-    left(g, m.customer.fax, X.f2 + 8, (Y0.ad + Y0.tel) / 2, 16);
-
-    /* ── 공급자 ─────────────────────────────────────────────── */
-    vertical(g, '공급자', (X.sup + X.supSub) / 2, (Y0.h2 + Y0.tel) / 2, 15, 34);
-    twoLine(g, '등록', '번호', (X.supSub + X.supVal) / 2, (Y0.h2 + Y0.reg) / 2, 12.5);
-    center(g, '상호', X.supSub, X.supVal, (Y0.reg + Y0.nm) / 2, 13);
-    center(g, '주소', X.supSub, X.supVal, (Y0.nm + Y0.ad) / 2, 13);
-    twoLine(g, '전화', '번호', (X.supSub + X.supVal) / 2, (Y0.ad + Y0.tel) / 2, 12.5);
-    twoLine(g, '성', '명', (X.n2r + X.n3r) / 2, (Y0.reg + Y0.nm) / 2, 12.5);
-    twoLine(g, '팩스', '번호', (X.f1r + X.f2r) / 2, (Y0.ad + Y0.tel) / 2, 12.5);
-
-    center(g, SUPPLIER.reg, X.supVal, X.x1, (Y0.h2 + Y0.reg) / 2, 21, '700');
-    left(g, SUPPLIER.name, X.supVal + 12, (Y0.reg + Y0.nm) / 2, 17, '700');
-    center(g, SUPPLIER.owner, X.n3r, X.x1, (Y0.reg + Y0.nm) / 2, 17);
-    var saddr = fitFont(g, SUPPLIER.addr, X.x1 - X.supVal - 20, 15, 11);
-    left(g, SUPPLIER.addr, X.supVal + 10, (Y0.nm + Y0.ad) / 2, saddr);
-    center(g, SUPPLIER.tel, X.supVal, X.f1r, (Y0.ad + Y0.tel) / 2, 16);
-    center(g, SUPPLIER.fax, X.f2r, X.x1, (Y0.ad + Y0.tel) / 2, 16);
-
-    /* ── 표 머리 ────────────────────────────────────────────── */
-    var hy = (Y0.tel + Y0.hd) / 2;
-    center(g, 'No.', X.x0, X.tNo, hy, 15, '400', BLUE);
-    center(g, '품명', X.tNo, X.tName, hy, 15, '400', BLUE);
-    center(g, '규격', X.tName, X.tSpec, hy, 15, '400', BLUE);
-    center(g, '수량', X.tSpec, X.tQty, hy, 15, '400', BLUE);
-    center(g, '단가', X.tQty, X.tPrice, hy, 15, '400', BLUE);
-    center(g, '합계', X.tPrice, X.x1, hy, 15, '400', BLUE);
-
-    /* ── 품목 ───────────────────────────────────────────────── */
-    for (var k = 0; k < nrow; k++) {
-      var cy = Y0.hd + k * ROW_H + ROW_H / 2;
-      var it = m.items[k];
-      if (it) {
-        center(g, String(k + 1), X.x0, X.tNo, cy, 15);
-        var nmSize = fitFont(g, it.name, X.tName - X.tNo - 20, 17, 11);
-        left(g, it.name, X.tNo + 10, cy, nmSize);
-        var spSize = fitFont(g, it.spec, X.tSpec - X.tName - 20, 16, 11);
-        left(g, it.spec, X.tName + 10, cy, spSize);
-        right(g, it.qty === '' ? '' : money(it.qty), X.tQty - 10, cy, 16);
-        right(g, it.price === '' ? '' : money(it.price), X.tPrice - 10, cy, 16);
-        right(g, it.amount ? money(it.amount) : '', X.x1 - 10, cy, 16);
-      } else if (k === m.items.length) {
-        center(g, '== 이하여백 ==', X.tNo, X.tName, cy, 15);
+    function mbox(i, title, numText, dateText, isUsage) {
+      var x = bxs[i];
+      if (isUsage) {
+        fillRR(g, x, mTop, mW, mH, p(8), tint);
+        strokeRR(g, x, mTop, mW, mH, p(8), navy, p(2));
+        txtC(g, title, x + mW / 2, mTop + p(23.45), p(13), '700', navy);
+        txtC(g, numText, x + mW / 2, mTop + p(46.65), p(22.6), '800', navy);
+      } else {
+        fillRR(g, x, mTop, mW, mH, p(8), '#ffffff');
+        strokeRR(g, x, mTop, mW, mH, p(8), C.line, p(2));
+        txtC(g, title, x + mW / 2, mTop + p(15.1), p(12.5), '400', gray);
+        txtC(g, numText, x + mW / 2, mTop + p(37.98), p(22.6), '800', ink);
+        txtC(g, dateText, x + mW / 2, mTop + p(60.85), p(12.5), '400', gray);
       }
     }
+    mbox(0, '금월 검침', b.cur === '' ? '______' : qtyNum(b.cur), '검침일 ' + fmtMeterDate(b.curDate), false);
+    mbox(1, '전월 검침', b.prev === '' ? '______' : qtyNum(b.prev), '검침일 ' + fmtMeterDate(b.prevDate), false);
+    mbox(2, '이번 달 사용량', (b.usage === '' ? '______' : qtyNum(b.usage)) + '㎥', '', true);
 
-    /* ── 집계 ───────────────────────────────────────────────── */
-    var sy1 = (s1 + s2) / 2;
-    var sy2 = (s2 + bot) / 2;
-    center(g, '공급가액', X.x0, X.sL1, sy1, 15, '400', BLUE);
-    center(g, money(m.total), X.sL1, X.sV1, sy1, 17);
-    center(g, '세액', X.sV1, X.sL2, sy1, 15, '400', BLUE);
-    center(g, money(m.tax), X.sL2, X.sV2, sy1, 17);
-    center(g, '합계', X.sV2, X.sL3, sy1, 15, '400', BLUE);
-    center(g, money(m.total), X.sL3, X.sV3, sy1, 17);
+    /* − 와 = 기호 */
+    g.fillStyle = ink;
+    g.fillRect(p(198.5), mTop + p(38.25), p(12.25), p(2.5));
+    g.fillRect(p(385), mTop + p(35.25), p(12.25), p(2.5));
+    g.fillRect(p(385), mTop + p(41.5), p(12.25), p(2.5));
 
-    center(g, '전미수금', X.x0, X.sL1, sy2, 15, '400', BLUE);
-    center(g, money(m.prev), X.sL1, X.sV1, sy2, 17);
-    center(g, '결제금액', X.sV1, X.sL2, sy2, 15, '400', BLUE);
-    center(g, money(m.paid), X.sL2, X.sV2, sy2, 17);
-    center(g, '총미수금', X.sV2, X.sL3, sy2, 15, '400', BLUE);
-    center(g, money(m.unpaid), X.sL3, X.sV3, sy2, 17);
+    /* LPG 가스요금 내역 표 (3줄 — 기본료·연체료 없음) */
+    var tdy = p(dy);
+    txtL(g, 'LPG 가스요금 내역', X0, p(476.6) + tdy, p(15.5), '800', ink);
+    hline(g, X0, X1, p(488.5) + tdy, ink, p(1.5));
 
-    vertical(g, '인수자', (X.sV3 + X.sPer) / 2, (s1 + bot) / 2, 12.5, 26);
-    right(g, '(인)', X.x1 - 18, sy2, 15);
+    /* 1행: {월}월 사용금액 (…㎥ × 단가 …원) */
+    var row1y = p(504.25) + tdy;
+    var usageLabel = (b.monthNo ? b.monthNo + '월 사용금액' : '사용금액');
+    txtL(g, usageLabel, X0 + p(3), row1y, p(12.5), '400', ink);
+    var lw = measure(g, usageLabel, p(12.5), '400');
+    var expr = '';
+    if (b.noAmt) expr = b.usage === '' ? '' : '(' + qtyNum(b.usage) + '㎥)';
+    else if (b.usage !== '' && b.price !== '') expr = '(' + qtyNum(b.usage) + '㎥ × 단가 ' + money(b.price) + '원)';
+    else if (b.usage !== '') expr = '(' + qtyNum(b.usage) + '㎥)';
+    if (expr) txtL(g, expr, X0 + p(3) + lw + p(4), row1y + p(0.6), p(11.5), '400', gray);
+    txtR(g, b.noAmt ? '\u2013' : (b.usageAmount == null ? '\u2013' : wonText(b.usageAmount)), X1 - p(3), row1y, p(12.5), '400', ink);
+    hline(g, X0, X1, p(516.75) + tdy, C.line, p(0.5));
 
-    /* ── 계좌 안내 · 절취 점선 ──────────────────────────────── */
-    var acct = accountText();
-    if (acct) left(g, acct, X.x0 + 2, bot + 29, 19, '700', '#12203a');
+    /* 2행: 전월 미수금 */
+    var row2y = p(532.6) + tdy;
+    txtL(g, '전월 미수금', X0 + p(3), row2y, p(12.5), '400', ink);
+    txtR(g, b.prevUnpaid ? wonText(b.prevUnpaid) : '\u2013', X1 - p(3), row2y, p(12.5), '400', ink);
+    hline(g, X0, X1, p(544.75) + tdy, C.line, p(0.5));
 
+    /* 3행: 정산금액 */
+    var row3y = p(565) + tdy;
+    txtL(g, '정산금액', X0 + p(3), row3y, p(16.5), '800', ink);
+    txtR(g, b.noAmt ? '\u2013' : (b.total == null ? '\u2013' : wonText(b.total)), X1 - p(3), row3y, p(17.5), '800', ink);
+    hline(g, X0, X1, p(580.85) + tdy, ink, p(1.25));
+
+    /* 전월 사용량 띠 (두 줄) */
+    var pvTop = p(591.25) + tdy;
+    var pvH = b.noAmt ? p(32.9) : p(54);
+    fillRR(g, X0, pvTop, CW, pvH, p(5.5), C.pale);
+    strokeRR(g, X0, pvTop, CW, pvH, p(5.5), C.paleBorder, p(0.75));
+
+    var pm = b.pm || {};
+    var BLANK = '______';
+    var pvLeft = X0 + p(10.5), pvRight = X0 + CW - p(10.75);
+    var pmLabel = '전월(' + (b.prevMonthNo || '') + '월분)';
+
+    if (b.noAmt) {
+      var yc = pvTop + pvH / 2;
+      txtL(g, pmLabel, pvLeft, yc, p(13), '700', ink);
+      var mx = pvLeft + p(184.7) - p(10.5);
+      var lx = mx;
+      txtL(g, '검침 ', lx, yc, p(12.5), '400', ink);
+      lx += measure(g, '검침 ', p(12.5), '400');
+      var sTxt = pm.start == null ? BLANK : money(pm.start);
+      txtL(g, sTxt, lx, yc, p(13), pm.start == null ? '400' : '700', pm.start == null ? C.dash : ink);
+      lx += measure(g, sTxt, p(13), pm.start == null ? '400' : '700');
+      txtL(g, ' → ', lx, yc, p(12.5), '400', ink);
+      lx += measure(g, ' → ', p(12.5), '400');
+      txtL(g, pm.end == null ? BLANK : money(pm.end), lx, yc, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+
+      var rt = '사용량 ' + (pm.usage == null ? BLANK : qtyNum(pm.usage)) + '㎥';
+      txtR(g, rt, pvRight, yc, p(12.6), '700', ink);
+    } else {
+      var y1 = pvTop + p(17.6), y2 = pvTop + p(39.6);
+      txtL(g, pmLabel, pvLeft, y1, p(13), '700', ink);
+      var mx2 = pvLeft + p(184.7) - p(10.5);
+      var lx2 = mx2;
+      txtL(g, '검침 ', lx2, y1, p(12.5), '400', ink);
+      lx2 += measure(g, '검침 ', p(12.5), '400');
+      var s2 = pm.start == null ? BLANK : money(pm.start);
+      txtL(g, s2, lx2, y1, p(13), pm.start == null ? '400' : '700', pm.start == null ? C.dash : ink);
+      lx2 += measure(g, s2, p(13), pm.start == null ? '400' : '700');
+      txtL(g, ' → ', lx2, y1, p(12.5), '400', ink);
+      lx2 += measure(g, ' → ', p(12.5), '400');
+      txtL(g, pm.end == null ? BLANK : money(pm.end), lx2, y1, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+
+      var rt2 = '사용량 ' + (pm.usage == null ? BLANK : qtyNum(pm.usage)) + '㎥';
+      txtR(g, rt2, pvRight, y1, p(12.6), '700', ink);
+
+      hline(g, pvLeft, pvRight, pvTop + p(27.6), C.prevSep, p(0.5));
+
+      txtL(g, '단가 ' + (pm.price == null || pm.price === '' ? BLANK : money(pm.price)) + '원/㎥', pvLeft, y2, p(12.6), '700', ink);
+      txtR(g, '사용금액 ' + (pm.amount == null ? BLANK : money(pm.amount)) + '원', pvRight, y2, p(12.6), '700', ink);
+    }
+
+    /* 하단 안내 */
+    txtC(g, '위와 같이 당월 사용분에 대하여 고지내역을 발송하오니 확인 후 입금 부탁드립니다.', W / 2, p(691.95) + tdy, p(12.2), '400', ink);
+    txtC(g, '서원가스 최병석 · 사업자등록번호 224-17-58616 · 강원 횡성군 서원면 서원서로 10', W / 2, p(709.7) + tdy, p(12.3), '700', ink);
+
+    /* 납부 마감일 띠 */
+    fillRR(g, X0, p(724.75) + tdy, CW, p(32), p(6), C.pink);
+    var dueTxt = fmtBillDate(b.dueDate);
+    txtC(g, '납부 마감일: ' + (dueTxt || '______'), W / 2, p(742.5) + tdy, p(14), '800', C.red);
+
+    return cv;
+  }
+
+  /* ── ② 입금영수증 그리기 (초록 #0B7A53 · 입금 완료/일부 입금 배지 · 결제금액) ──
+     하단 계좌번호 줄은 accountText 가 있어도 절대 그리지 않는다. */
+  function drawReceipt(cv, m, opt) {
+    opt = opt || {};
+    var scale = opt.scale || 2;
+    recalc(m);
+
+    var accent = C.green;
+    var tint = C.greenTint;
+    var ink = C.ink, gray = C.gray;
+
+    var items = m.items || [];
+    var nrow = Math.max(4, items.length);
+    var extra = Math.max(0, nrow - 4) * 32;     /* pt */
+
+    var acctY = 744 + extra;
+    var cutY = 780 + extra;
+    var Hpt = Math.max(842.25, cutY + 62);
+    var W = PAGE_W;
+    var H = Math.round(p(Hpt));
+
+    cv.width = Math.round(W * scale);
+    cv.height = Math.round(H * scale);
+    if (opt.css !== false) {
+      cv.style.width = '100%';
+      cv.style.height = 'auto';
+    }
+    var g = cv.getContext('2d');
+    g.setTransform(scale, 0, 0, scale, 0, 0);
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, W, H);
+
+    var X0 = p(36), X1 = p(559.5), CW = X1 - X0;
+
+    /* ── 상단 줄: 거래일자 · 일련번호 · 페이지 ── */
+    var metaY = p(40.5);
+    var mx = X0;
+    txtL(g, '거래일자', mx, metaY, p(11.5), '700', accent);
+    mx += measure(g, '거래일자', p(11.5), '700') + p(5);
+    txtL(g, m.date || '', mx, metaY, p(11.5), '700', ink);
+    mx += measure(g, m.date || '', p(11.5), '700') + p(10);
+    g.fillStyle = '#C7CCD4';
+    g.fillRect(mx, metaY - p(5), p(1), p(10));
+    mx += p(1) + p(10);
+    txtL(g, '일련번호', mx, metaY, p(11.5), '700', accent);
+    mx += measure(g, '일련번호', p(11.5), '700') + p(5);
+    txtL(g, m.serial || '', mx, metaY, p(11.5), '700', ink);
+    txtR(g, '페이지 1 / 1', X1, metaY, p(11), '400', gray);
+
+    /* ── 제목 줄: 입금영수증 + 입금 완료/일부 입금 배지 ── */
+    var titleY = p(69);
+    var title = '입금영수증';
+    txtL(g, title, X0, titleY, p(30), '800', ink);
+    var tx = X0 + measure(g, title, p(30), '800') + p(11);
+
+    var badge = num(m.unpaid) <= 0 ? '입금 완료' : '일부 입금';
+    var bsize = p(12.5);
+    var bw = measure(g, badge, bsize, '700') + p(24);
+    fillRR(g, tx, titleY - p(12), bw, p(24), p(12), accent);
+    txtC(g, badge, tx + bw / 2, titleY + p(0.2), bsize, '700', '#ffffff');
+    tx += bw + p(9);
+    txtL(g, '(공급받는자 보관용)', tx, titleY + p(5), p(12.5), '400', gray);
+
+    txtR(g, '서원가스', p(559), p(61.5), p(16.5), '800', ink);
+    txtR(g, '033) 342-2290', p(559), p(80.5), p(14.5), '700', ink);
+    hline(g, X0, X1, p(97), ink, p(2.2));
+
+    /* ── 맨 위 큰 박스: 결제금액(받은 금액) ── */
+    fillRR(g, X0, p(114), CW, p(72), p(11), accent);
+    txtL(g, '결제금액', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
+    heroAmount(g, money(m.paid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
+
+    /* ── 공급받는자 / 공급자 둥근 박스 ── */
+    function party(top, tagText, v) {
+      var y = p(top), h = p(68);
+      /* 왼쪽 색 태그 (왼쪽 모서리는 둥글게) */
+      g.save();
+      rrPath(g, X0, y, CW, h, p(9));
+      g.clip();
+      g.fillStyle = tint;
+      g.fillRect(X0, y, p(78), h);
+      g.restore();
+      strokeRR(g, X0, y, CW, h, p(9), C.line, p(1.25));
+      txtC(g, tagText, X0 + p(39), y + h / 2, p(12.5), '700', accent);
+
+      var bx = X0 + p(78 + 13);
+      var row1 = y + p(17.5), row2 = y + p(34.5), row3 = y + p(51.5);
+      var c1 = bx, c2 = bx + p(155.6), c3 = bx + p(155.6 + 164), cEnd = X1 - p(12);
+      field(g, c1, row1, c2 - c1 - p(6), '등록번호', v.reg);
+      field(g, c2, row1, c3 - c2 - p(6), '상호', v.name, { bold: true });
+      field(g, c3, row1, cEnd - c3, '성명', v.owner);
+      field(g, c1, row2, cEnd - c1, '주소', v.addr);
+      var m3 = bx + p(210);
+      field(g, c1, row3, m3 - c1 - p(6), '전화', v.tel);
+      field(g, m3, row3, cEnd - m3, '팩스', v.fax);
+    }
+
+    party(201, '공급받는자', {
+      reg: m.customer.reg || '', name: m.customer.name || '', owner: m.customer.owner || '',
+      addr: m.customer.addr || '', tel: m.customer.tel || '', fax: m.customer.fax || ''
+    });
+    party(277, '공급자', {
+      reg: SUPPLIER.reg, name: SUPPLIER.name, owner: SUPPLIER.owner,
+      addr: SUPPLIER.addr, tel: SUPPLIER.tel, fax: SUPPLIER.fax
+    });
+
+    /* ── 품목 내역 표 ── */
+    txtL(g, '품목 내역', X0, p(373), p(16), '800', ink);
+    hline(g, X0, X1, p(387.5), ink, p(1.5));
+
+    /* 열 경계 (pt): 36 | 70 | 269.5 | 331.5 | 385.5 | 471.5 | 559.5 */
+    var C_NO = p(36), C_NM = p(70), C_SP = p(269.5), C_QT = p(331.5), C_PR = p(385.5), C_AM = p(471.5), C_END = X1;
+
+    fillRR(g, X0, p(390.5), CW, p(29), p(6), tint);
+    var hy = p(405);
+    txtC(g, 'No.', (C_NO + C_NM) / 2, hy, p(10.8), '700', accent);
+    txtL(g, '품명', C_NM + p(3), hy, p(10.8), '700', accent);
+    txtC(g, '규격', (C_SP + C_QT) / 2, hy, p(10.8), '700', accent);
+    txtR(g, '수량', C_PR, hy, p(10.8), '700', accent);
+    txtR(g, '단가', C_AM, hy, p(10.8), '700', accent);
+    txtR(g, '합계', C_END - p(11), hy, p(10.8), '700', accent);
+
+    var rowTop = p(419.5);
+    var rowH = p(32);
+    for (var k = 0; k < nrow; k++) {
+      var cy = rowTop + k * rowH + rowH / 2;
+      var it = items[k];
+      if (k > 0) hline(g, X0, X1, rowTop + k * rowH, C.lineSoft, p(0.5));
+      if (it) {
+        txtC(g, String(k + 1), (C_NO + C_NM) / 2, cy, p(11), '400', gray);
+        var nsize = fitFont(g, it.name, C_SP - C_NM - p(12), p(11), p(8), '700');
+        txtL(g, it.name, C_NM + p(2), cy, nsize, '700', ink);
+        var ssize = fitFont(g, it.spec, C_QT - C_SP - p(6), p(11), p(8), '400');
+        txtC(g, it.spec, (C_SP + C_QT) / 2, cy, ssize, '400', ink);
+        txtR(g, it.qty === '' || it.qty == null ? '' : money(it.qty), C_PR, cy, p(11), '400', ink);
+        txtR(g, it.price === '' || it.price == null ? '' : money(it.price), C_AM, cy, p(11), '400', ink);
+        txtR(g, it.amount ? money(it.amount) : '', C_END - p(11), cy, p(11), '700', ink);
+      }
+    }
+    var itemsBottom = rowTop + nrow * rowH;
+    hline(g, X0, X1, itemsBottom, ink, p(1.25));
+
+    /* 비고 한 줄 (있으면) */
+    if (m.note) {
+      var nsize2 = fitFont(g, m.note, CW, p(10.8), p(8), '400');
+      txtL(g, m.note, X0, p(560 + extra + 5), nsize2, '400', gray);
+    }
+
+    /* ── 집계 2×3 + 인수자 ── */
+    var sy = p(590 + extra), sh = p(80);
+    var gridW = p(395), signX = X0 + gridW + p(10), signW = X1 - signX;
+
+    fillRR(g, X0, sy, gridW, sh, p(10), '#ffffff');
+    var colW = gridW / 3, rowH2 = sh / 2;
+    var cells = [
+      ['공급가액', money(m.total - num(m.tax))],
+      ['세액', money(m.tax)],
+      ['합계', money(m.total)],
+      ['전미수금', money(m.prev)],
+      ['결제금액', money(m.paid)],
+      ['총미수금', money(m.unpaid)]
+    ];
+    /* 강조 칸 (결제금액 칸 초록 바탕) */
     g.save();
-    g.strokeStyle = '#5a5a5a';
-    g.lineWidth = 1;
-    g.setLineDash([6, 5]);
+    rrPath(g, X0, sy, gridW, sh, p(10));
+    g.clip();
+    g.fillStyle = tint;
+    g.fillRect(X0 + colW, sy + rowH2, colW, rowH2);
+    g.restore();
+    /* 칸 구분선 */
+    vline(g, X0 + colW, sy, sy + sh, C.lineSoft, p(0.5));
+    vline(g, X0 + colW * 2, sy, sy + sh, C.lineSoft, p(0.5));
+    hline(g, X0, X0 + gridW, sy + rowH2, C.lineSoft, p(0.5));
+    strokeRR(g, X0, sy, gridW, sh, p(10), C.line, p(1.25));
+
+    for (var ci = 0; ci < 6; ci++) {
+      var cx0 = X0 + (ci % 3) * colW;
+      var cyy = sy + Math.floor(ci / 3) * rowH2 + rowH2 / 2;
+      txtL(g, cells[ci][0], cx0 + p(11), cyy, p(10.2), '400', gray);
+      var col = ci === 4 ? accent : ink;
+      txtR(g, cells[ci][1], cx0 + colW - p(11), cyy, p(12), '800', col);
+    }
+
+    /* 인수자 (인) */
+    fillRR(g, signX, sy, signW, sh, p(10), C.pale);
+    strokeRR(g, signX, sy, signW, sh, p(10), C.line, p(1.25));
+    txtL(g, '인수자', signX + p(12), sy + p(16), p(10.2), '400', gray);
+    txtR(g, '(인)', signX + signW - p(12), sy + p(64), p(10.5), '400', gray);
+
+    /* ── 하단: 절취 점선만 — 입금영수증에는 계좌번호 줄을 절대 그리지 않는다 ── */
+    g.save();
+    g.strokeStyle = C.dash;
+    g.lineWidth = p(1.1);
+    g.setLineDash([p(6), p(5)]);
     g.beginPath();
-    g.moveTo(X.x0, bot + 70);
-    g.lineTo(X.x1, bot + 70);
+    g.moveTo(X0, p(cutY));
+    g.lineTo(X1, p(cutY));
     g.stroke();
     g.restore();
 
     return cv;
   }
 
-  /* ── 파일 이름 · 문자 요약 ───────────────────────────────────── */
-  function fileName(m) {
-    var who = String((m.customer && m.customer.name) || '거래처').replace(/[\\\/:*?"<>|\s]+/g, '');
-    return '거래명세표_' + who + '_' + String(m.date || '').replace(/-/g, '') + '.png';
+  /* ── 그리기 진입점 ─────────────────────────────────────────────
+     opt.mode = 'bill' | 'receipt'  (없으면 m.mode · 기본 bill)       */
+  function draw(cv, m, opt) {
+    opt = opt || {};
+    var mode = opt.mode || (m && m.mode) || 'bill';
+    if (mode === 'receipt') return drawReceipt(cv, m, opt);
+    return drawBill(cv, m, opt);
   }
 
-  /* 공유·문자로 보낼 본문 — 거래 내역 요약 대신 고정 안내 4줄 (v1.4.21) */
-  function summaryText(m) {
-    return '[거래명세서]\n안녕하세요. 고객님.\n요청하신 거래명세서 입니다.\n감사합니다.';
+  /* ── 파일 이름 · 문자 요약 ───────────────────────────────────── */
+  function fileName(m, kind) {
+    kind = kind || m.mode || 'bill';
+    var who = String((m.customer && m.customer.name) || '거래처').replace(/[\\\/:*?"<>|\s]+/g, '');
+    if (kind === 'receipt') {
+      var ds = String(cleanDate(m.date) || '').replace(/-/g, '');
+      return '입금영수증_' + who + '_' + ds + '.png';
+    }
+    var d = cleanDate(m.bill && m.bill.curDate) || cleanDate(m.date) || todayISO();
+    return '요금청구서_' + who + '_' + d.slice(0, 4) + d.slice(5, 7) + '.png';
+  }
+
+  /* 공유·문자로 보낼 본문 — 모드에 맞춘 고정 안내 4줄 */
+  function summaryText(m, kind) {
+    kind = kind || (m && m.mode) || 'bill';
+    var t = kind === 'receipt' ? '입금영수증' : '가스요금 청구서';
+    return '[' + t + ']\n안녕하세요. 고객님.\n요청하신 ' + t + ' 입니다.\n감사합니다.';
   }
 
   /* ══════════════════════════════════════════════════════════════
-     화면(모달) — 미리보기 + 고치기 + 공유·저장
+     화면(시트) — 미리보기 + 탭(요금청구서·입금영수증) + 고치기 + 공유·저장
      ══════════════════════════════════════════════════════════════ */
 
   var CSS = [
@@ -558,17 +1061,22 @@
     '  box-shadow:0 -12px 40px rgba(8,12,24,.35);transform:translateY(102%);transition:transform .26s cubic-bezier(.32,.72,0,1);}',
     '.inv-wrap.open .inv-sheet{transform:translateY(0);}',
     '.inv-grip{width:38px;height:4px;border-radius:2px;background:#d8dbe6;margin:8px auto 2px;flex:none;}',
-    '.inv-head{display:flex;align-items:flex-start;gap:10px;padding:6px 18px 10px;flex:none;}',
+    '.inv-head{display:flex;align-items:flex-start;gap:10px;padding:6px 18px 8px;flex:none;}',
     '.inv-head .t{min-width:0;flex:1;}',
     '.inv-head h2{margin:0;font-size:19px;font-weight:800;letter-spacing:-.03em;}',
     '.inv-head .s{font-size:12.5px;color:#5f6577;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
     '.inv-x{width:34px;height:34px;border:0;border-radius:50%;background:#eef0f6;color:#4b5163;font-size:16px;line-height:1;flex:none;}',
+    '.inv-tabs{display:flex;gap:6px;padding:2px 16px 10px;flex:none;}',
+    '.inv-tab{flex:1;height:40px;border:1.5px solid #dfe3ee;border-radius:11px;background:#f4f6fb;color:#4b5163;',
+    '  font-size:13.5px;font-weight:800;letter-spacing:-.02em;cursor:pointer;white-space:nowrap;padding:0 4px;}',
+    '.inv-tab[data-tone="navy"].on{background:#0A3D91;border-color:#0A3D91;color:#fff;}',
+    '.inv-tab[data-tone="green"].on{background:#0B7A53;border-color:#0B7A53;color:#fff;}',
     '.inv-body{flex:1 1 auto;overflow-y:auto;padding:0 16px 14px;-webkit-overflow-scrolling:touch;}',
-    '.inv-paper{border:1px solid #d9dce8;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(20,23,196,.08);}',
+    '.inv-paper{border:1px solid #d9dce8;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(10,61,145,.08);}',
     '.inv-paper canvas{display:block;width:100%;height:auto;}',
     '.inv-tip{font-size:12px;color:#6b7280;margin:8px 2px 0;line-height:1.5;}',
     '.inv-edit{margin-top:12px;border:1px solid #e2e5ef;border-radius:12px;background:#fafbff;}',
-    '.inv-edit>summary{padding:12px 14px;font-size:14px;font-weight:800;color:#0b57d0;cursor:pointer;list-style:none;}',
+    '.inv-edit>summary{padding:12px 14px;font-size:14px;font-weight:800;color:#0A3D91;cursor:pointer;list-style:none;}',
     '.inv-edit>summary::-webkit-details-marker{display:none;}',
     '.inv-edit>summary::after{content:"▾";float:right;font-size:12px;color:#8a90a3;}',
     '.inv-edit[open]>summary::after{content:"▴";}',
@@ -577,7 +1085,11 @@
     '.inv-f label{flex:1;min-width:0;font-size:11.5px;font-weight:700;color:#5f6577;display:block;}',
     '.inv-f input{width:100%;height:42px;margin-top:4px;border:1.5px solid #d9dce8;border-radius:10px;',
     '  padding:0 10px;font-size:14px;font-weight:600;color:#141414;background:#fff;outline:none;box-sizing:border-box;}',
-    '.inv-f input:focus{border-color:#0b57d0;}',
+    '.inv-f input:focus{border-color:#0A3D91;}',
+    '.inv-f input[readonly]{background:#f2f4f8;color:#5f6577;}',
+    '.inv-sub-title{font-size:11.5px;font-weight:800;color:#5f6577;margin:10px 2px 6px;}',
+    '.inv-check{display:flex;align-items:center;gap:8px;margin:10px 2px 2px;font-size:13px;font-weight:700;color:#3a4050;}',
+    '.inv-check input{width:20px;height:20px;margin:0;flex:none;}',
     '.inv-item{border:1px solid #e2e5ef;border-radius:10px;padding:8px;margin-bottom:8px;background:#fff;}',
     '.inv-item .r1{display:flex;gap:6px;align-items:center;}',
     '.inv-item .r1 input{flex:1;height:38px;border:1.5px solid #d9dce8;border-radius:9px;padding:0 9px;font-size:14px;font-weight:700;box-sizing:border-box;}',
@@ -588,7 +1100,7 @@
     '  padding:0 8px;font-size:14px;box-sizing:border-box;text-align:right;}',
     '.inv-item .r3{margin-top:6px;font-size:12px;color:#5f6577;text-align:right;}',
     '.inv-item .r3 b{color:#141414;font-size:13.5px;}',
-    '.inv-add{width:100%;height:40px;border:1.5px dashed #b9c2e6;border-radius:10px;background:#fff;color:#0b57d0;font-size:13.5px;font-weight:800;}',
+    '.inv-add{width:100%;height:40px;border:1.5px dashed #b9c2e6;border-radius:10px;background:#fff;color:#0A3D91;font-size:13.5px;font-weight:800;}',
     '.inv-calc{margin:12px 2px 6px;font-size:13px;color:#5f6577;text-align:right;}',
     '.inv-calc b{font-size:15px;color:#141414;}',
     '.inv-reset{width:100%;height:38px;margin-top:4px;border:0;background:transparent;color:#8a90a3;font-size:12.5px;text-decoration:underline;}',
@@ -597,16 +1109,22 @@
     '.inv-btn{flex:1;height:50px;border:1px solid #dfe3ee;border-radius:13px;background:#f4f6fb;color:#141414;',
     '  font-size:14.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:6px;',
     '  text-decoration:none;cursor:pointer;}',
-    '.inv-btn.primary{flex:1.7;background:#0b57d0;border-color:#0b57d0;color:#fff;}',
+    '.inv-btn.primary{flex:1.7;background:#0A3D91;border-color:#0A3D91;color:#fff;}',
     '.inv-btn:active{transform:scale(.98);}',
     '.inv-btn[disabled]{ opacity:.55; }',
     '@media (prefers-color-scheme: dark){',
     '  .inv-sheet{background:#12161f;color:#eef1f7;}',
     '  .inv-head .s,.inv-tip,.inv-calc,.inv-item .r3{color:#9aa3b8;}',
     '  .inv-paper{background:#fff;}',
+    '  .inv-tabs .inv-tab{background:#1b2130;border-color:#2b3346;color:#c3cadb;}',
+    '  .inv-tabs .inv-tab.on{color:#fff;}',
+    '  .inv-tabs .inv-tab[data-tone="navy"].on{background:#0A3D91;border-color:#0A3D91;}',
+    '  .inv-tabs .inv-tab[data-tone="green"].on{background:#0B7A53;border-color:#0B7A53;}',
     '  .inv-edit{background:#171c28;border-color:#242b3a;}',
-    '  .inv-edit-body{}',
+    '  .inv-edit>summary{color:#8fb2ee;}',
     '  .inv-f input,.inv-item .r1 input,.inv-item .r2 input{background:#1b2130;border-color:#2b3346;color:#eef1f7;}',
+    '  .inv-f input[readonly]{background:#20263a;}',
+    '  .inv-sub-title,.inv-check{color:#9aa3b8;}',
     '  .inv-item{background:#171c28;border-color:#242b3a;}',
     '  .inv-foot{background:#12161f;border-color:#242b3a;}',
     '  .inv-btn{background:#1b2130;border-color:#2b3346;color:#eef1f7;}',
@@ -621,6 +1139,7 @@
     base: null,
     model: null,
     opt: null,
+    kind: 'bill',
     timer: null,
     dataUrl: null,
     built: false
@@ -641,6 +1160,12 @@
     return e;
   }
 
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   function build() {
     if (ui.built) return;
     injectCss();
@@ -651,28 +1176,21 @@
       '<section class="inv-sheet" role="dialog" aria-modal="true" aria-labelledby="invTitle">' +
       '  <div class="inv-grip"></div>' +
       '  <div class="inv-head">' +
-      '    <div class="t"><h2 id="invTitle">거래명세표</h2><div class="s" id="invSub"></div></div>' +
+      '    <div class="t"><h2 id="invTitle">청구서</h2><div class="s" id="invSub"></div></div>' +
       '    <button class="inv-x" type="button" data-inv-close="1" aria-label="닫기">✕</button>' +
+      '  </div>' +
+      '  <div class="inv-tabs" id="invTabs" role="tablist">' +
+      KINDS.map(function (k) {
+        return '<button type="button" class="inv-tab" role="tab" data-kind="' + k.key + '" data-tone="' +
+          (k.key === 'receipt' ? 'green' : 'navy') + '">' + esc(k.label) + '</button>';
+      }).join('') +
       '  </div>' +
       '  <div class="inv-body" id="invBody">' +
       '    <div class="inv-paper"><canvas id="invCanvas"></canvas></div>' +
       '    <div class="inv-tip">위 모양 그대로 사진이 만들어집니다. 공유를 누르면 문자·카카오톡으로 사진을 첨부해 보낼 수 있습니다.</div>' +
       '    <details class="inv-edit" id="invEdit">' +
-      '      <summary>내용 고치기 (날짜 · 품목 · 미수금)</summary>' +
-      '      <div class="inv-edit-body">' +
-      '        <div class="inv-f">' +
-      '          <label>거래일자<input type="date" id="invDate"></label>' +
-      '          <label>일련번호<input type="text" id="invSerial" inputmode="text"></label>' +
-      '        </div>' +
-      '        <div id="invItems"></div>' +
-      '        <button type="button" class="inv-add" id="invAdd">+ 품목 줄 추가</button>' +
-      '        <div class="inv-f" style="margin-top:10px">' +
-      '          <label>전미수금<input type="text" inputmode="numeric" id="invPrev"></label>' +
-      '          <label>결제금액<input type="text" inputmode="numeric" id="invPaid"></label>' +
-      '        </div>' +
-      '        <div class="inv-calc">총미수금 <b id="invUnpaid">0</b> 원</div>' +
-      '        <button type="button" class="inv-reset" id="invReset">처음 값으로 되돌리기</button>' +
-      '      </div>' +
+      '      <summary id="invEditSum">내용 고치기</summary>' +
+      '      <div class="inv-edit-body" id="invEditBody"></div>' +
       '    </details>' +
       '  </div>' +
       '  <div class="inv-foot">' +
@@ -685,121 +1203,340 @@
     ui.canvas = wrap.querySelector('#invCanvas');
     ui.built = true;
 
-    wrap.addEventListener('click', function (ev) {
-      var t = ev.target;
-      if (t && t.getAttribute && t.getAttribute('data-inv-close')) closePanel();
-    });
-    wrap.querySelector('#invDate').addEventListener('change', function () {
-      var d = cleanDate(this.value) || todayISO();
-      ui.model.date = d;
-      ui.model.serial = serialFor(d);
-      wrap.querySelector('#invSerial').value = ui.model.serial;
-      paint();
-    });
-    wrap.querySelector('#invSerial').addEventListener('input', function () {
-      ui.model.serial = this.value.toUpperCase();
-      paint();
-    });
-    wrap.querySelector('#invPrev').addEventListener('input', function () {
-      this.value = money(this.value) === '0' && num(this.value) === 0 ? '0' : money(this.value);
-      ui.model.prev = num(this.value);
-      ui.model.unpaid = ui.model.prev + num(ui.model.total) - num(ui.model.paid);
-      wrap.querySelector('#invUnpaid').textContent = money(ui.model.unpaid);
-      paint();
-    });
-    wrap.querySelector('#invPaid').addEventListener('input', function () {
-      this.value = money(this.value);
-      ui.model.paid = num(this.value);
-      ui.model.unpaid = num(ui.model.prev) + num(ui.model.total) - num(ui.model.paid);
-      wrap.querySelector('#invUnpaid').textContent = money(ui.model.unpaid);
-      paint();
-    });
-    wrap.querySelector('#invAdd').addEventListener('click', function () {
+    wrap.addEventListener('click', onClick);
+    wrap.addEventListener('input', onInput);
+    wrap.addEventListener('change', onChange);
+  }
+
+  /* ── 이벤트 (모든 필드를 위임으로 처리 — 모드마다 폼이 달라지므로) ── */
+  function onClick(ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('[data-inv-close]')) { closePanel(); return; }
+    var tab = t.closest('[data-kind]');
+    if (tab) { var k = tab.getAttribute('data-kind'); if (k && k !== ui.kind) setKind(k); return; }
+    if (t.closest('#invAdd')) {
+      if (ui.kind === 'bill') return;
       ui.model.items.push(blankItem());
       renderItems();
       paint();
-    });
-    wrap.querySelector('#invReset').addEventListener('click', function () {
-      ui.model = cloneModel(ui.base);
-      syncForm();
-      paint();
-      toast('처음 값으로 되돌렸습니다');
-    });
-    wrap.querySelector('#invSave').addEventListener('click', function () { saveImage(); });
-    wrap.querySelector('#invShare').addEventListener('click', function () { shareImage(); });
-
-    wrap.querySelector('#invItems').addEventListener('input', function (ev) {
-      var t = ev.target;
-      if (!t || !t.getAttribute('data-k')) return;
-      var row = t.closest('.inv-item');
-      var idx = Number(row.getAttribute('data-i'));
-      var key = t.getAttribute('data-k');
-      var it = ui.model.items[idx];
-      if (!it) return;
-      if (key === 'qty' || key === 'price') {
-        it[key] = num(t.value);
-        it.amount = num(it.qty) * num(it.price);
-        row.querySelector('.r3 b').textContent = money(it.amount);
-      } else {
-        it[key] = t.value;
-      }
-      paint();
-    });
-    wrap.querySelector('#invItems').addEventListener('click', function (ev) {
-      var b = ev.target.closest('[data-del]');
-      if (!b) return;
-      var row = b.closest('.inv-item');
+      return;
+    }
+    var del = t.closest('[data-del]');
+    if (del) {
+      var row = del.closest('.inv-item');
       var idx = Number(row.getAttribute('data-i'));
       ui.model.items.splice(idx, 1);
       if (!ui.model.items.length) ui.model.items.push(blankItem());
       renderItems();
       paint();
-    });
+      return;
+    }
+    if (t.closest('#invReset')) {
+      ui.model = cloneModel(ui.base);
+      syncForm();
+      paint();
+      toast('처음 값으로 되돌렸습니다');
+      return;
+    }
+    if (t.closest('#invSave')) { saveImage(); return; }
+    if (t.closest('#invShare')) { shareImage(); return; }
+  }
+
+  function onInput(ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    if (t.id === 'invSerial') {
+      ui.model.serial = String(t.value || '').toUpperCase();
+      paint();
+      return;
+    }
+    if (t.id === 'invPrev' || t.id === 'invPaid') {
+      var v = num(t.value);
+      if (t.id === 'invPrev') ui.model.prev = v; else ui.model.paid = v;
+      ui.model.unpaid = num(ui.model.prev) + num(ui.model.total) - num(ui.model.paid);
+      var uEl = ui.root.querySelector('#invUnpaid');
+      if (uEl) uEl.textContent = money(ui.model.unpaid);
+      paint();
+      return;
+    }
+    if (t.getAttribute('data-k')) {
+      var row = t.closest('.inv-item');
+      if (!row) return;
+      var idx = Number(row.getAttribute('data-i'));
+      var key = t.getAttribute('data-k');
+      var it = ui.model.items[idx];
+      if (!it) return;
+      if (key === 'qty' || key === 'price') {
+        it[key] = t.value === '' ? '' : num(t.value);
+        it.amount = num(it.qty) * num(it.price);
+        var bb = row.querySelector('.r3 b');
+        if (bb) bb.textContent = money(it.amount);
+      } else {
+        it[key] = t.value;
+      }
+      paint();
+      return;
+    }
+    if (t.getAttribute('data-b')) billField(t, false);
+  }
+
+  function onChange(ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    if (t.id === 'invDate') {
+      var d = cleanDate(t.value) || todayISO();
+      ui.model.date = d;
+      ui.model.serial = serialFor(d);
+      var se = ui.root.querySelector('#invSerial');
+      if (se) se.value = ui.model.serial;
+      paint();
+      return;
+    }
+    if (t.getAttribute('data-b')) billField(t, true);
+  }
+
+  /* 요금 청구서 폼 입력 → m.bill */
+  function billField(t, final) {
+    var b = ui.model.bill;
+    if (!b) return;
+    var key = t.getAttribute('data-b');
+    if (key === 'noAmount') {
+      b.noAmount = !!t.checked;
+      paint();
+      return;
+    }
+    if (key === 'monthLabel') { b.monthLabel = String(t.value || ''); paint(); return; }
+    if (key === 'dueDate' || key === 'curDate' || key === 'prevDate') {
+      if (!final) return;
+      b[key] = String(t.value || '');
+      if (key === 'curDate') {
+        var q = ymdParts(t.value);
+        if (q) {
+          b.monthNo = q.m;
+          b.prevMonthNo = q.m === 1 ? 12 : q.m - 1;
+          if (!b._monthEdited) {
+            b.monthLabel = q.y + '년 ' + q.m + '월분';
+            var ml = ui.root.querySelector('[data-b="monthLabel"]');
+            if (ml) ml.value = b.monthLabel;
+          }
+        }
+      }
+      paint();
+      return;
+    }
+    if (key === 'cur' || key === 'prev' || key === 'price' || key === 'prevUnpaid') {
+      var v = String(t.value || '').replace(/,/g, '').trim();
+      b[key] = v === '' ? '' : num(v);
+      paint();
+      return;
+    }
+    if (key === 'pmStart' || key === 'pmEnd' || key === 'pmUsage' || key === 'pmPrice') {
+      var pm = b.pm || (b.pm = {});
+      var vv = String(t.value || '').replace(/,/g, '').trim();
+      var fld = key === 'pmStart' ? 'start' : key === 'pmEnd' ? 'end' : key === 'pmUsage' ? 'usage' : 'price';
+      pm[fld] = vv === '' ? '' : num(vv);
+      if ((key === 'pmStart' || key === 'pmEnd') && nz(pm.start) != null && nz(pm.end) != null) {
+        pm.usage = round3(num(pm.end) - num(pm.start));
+        var pu = ui.root.querySelector('[data-b="pmUsage"]');
+        if (pu) pu.value = qtyNum(pm.usage);
+      }
+      paint();
+    }
+  }
+
+  /* ── 모드별 내용 고치기 폼 ───────────────────────────────────── */
+  function renderEdit() {
+    var box = ui.root.querySelector('#invEditBody');
+    if (!box) return;
+    if (ui.kind === 'bill') {
+      var b = (ui.model && ui.model.bill) || {};
+      box.innerHTML =
+        '<div class="inv-f">' +
+        '  <label>월 표기<input type="text" data-b="monthLabel" value="' + esc(b.monthLabel || '') + '" placeholder="2026년 12월분"></label>' +
+        '  <label>납부 마감일<input type="date" data-b="dueDate" value="' + esc(codeDate(b.dueDate)) + '"></label>' +
+        '</div>' +
+        '<div class="inv-f">' +
+        '  <label>금월 검침<input type="text" inputmode="decimal" data-b="cur" value="' + esc(b.cur === '' || b.cur == null ? '' : qtyNum(b.cur)) + '"></label>' +
+        '  <label>검침일<input type="date" data-b="curDate" value="' + esc(codeDate(b.curDate)) + '"></label>' +
+        '</div>' +
+        '<div class="inv-f">' +
+        '  <label>전월 검침<input type="text" inputmode="decimal" data-b="prev" value="' + esc(b.prev === '' || b.prev == null ? '' : qtyNum(b.prev)) + '"></label>' +
+        '  <label>검침일<input type="date" data-b="prevDate" value="' + esc(codeDate(b.prevDate)) + '"></label>' +
+        '</div>' +
+        '<div class="inv-f">' +
+        '  <label>단가 (원/㎥)<input type="text" inputmode="numeric" data-b="price" value="' + esc(b.price === '' || b.price == null ? '' : money(b.price)) + '"></label>' +
+        '  <label>전월 미수금<input type="text" inputmode="numeric" data-b="prevUnpaid" value="' + esc(money(b.prevUnpaid || 0)) + '"></label>' +
+        '</div>' +
+        '<div class="inv-sub-title">전월 사용량 띠 (지난달 내역)</div>' +
+        '<div class="inv-f">' +
+        '  <label>시작 검침<input type="text" inputmode="decimal" data-b="pmStart" value="' + esc(b.pm && b.pm.start != null && b.pm.start !== '' ? qtyNum(b.pm.start) : '') + '"></label>' +
+        '  <label>끝 검침<input type="text" inputmode="decimal" data-b="pmEnd" value="' + esc(b.pm && b.pm.end != null && b.pm.end !== '' ? qtyNum(b.pm.end) : '') + '"></label>' +
+        '  <label>사용량 (㎥)<input type="text" inputmode="decimal" data-b="pmUsage" value="' + esc(b.pm && b.pm.usage != null && b.pm.usage !== '' ? qtyNum(b.pm.usage) : '') + '"></label>' +
+        '</div>' +
+        '<div class="inv-f">' +
+        '  <label>전월 단가 (원/㎥)<input type="text" inputmode="numeric" data-b="pmPrice" value="' + esc(b.pm && b.pm.price != null && b.pm.price !== '' ? money(b.pm.price) : '') + '"></label>' +
+        '  <label>전월 사용금액<input type="text" readonly id="invPmAmount" value="' + esc(b.pm && b.pm.amount != null ? money(b.pm.amount) + '원' : '') + '"></label>' +
+        '</div>' +
+        '<label class="inv-check"><input type="checkbox" data-b="noAmount"' + (b.noAmount ? ' checked' : '') + '> 금액 없이 검침·사용량만 (금액없음)</label>' +
+        '<div class="inv-calc">정산금액 <b id="invBillTotal">' + esc(b.noAmt ? '–' : (b.total == null ? '–' : money(b.total))) + '</b> 원</div>' +
+        '<button type="button" class="inv-reset" id="invReset">처음 값으로 되돌리기</button>';
+      return;
+    }
+    box.innerHTML =
+      '<div class="inv-f">' +
+      '  <label>거래일자<input type="date" id="invDate"></label>' +
+      '  <label>일련번호<input type="text" id="invSerial" inputmode="text"></label>' +
+      '</div>' +
+      '<div id="invItems"></div>' +
+      '<button type="button" class="inv-add" id="invAdd">+ 품목 줄 추가</button>' +
+      '<div class="inv-f" style="margin-top:10px">' +
+      '  <label>전미수금<input type="text" inputmode="numeric" id="invPrev"></label>' +
+      '  <label>결제금액<input type="text" inputmode="numeric" id="invPaid"></label>' +
+      '</div>' +
+      '<div class="inv-calc">총미수금 <b id="invUnpaid">0</b> 원</div>' +
+      '<button type="button" class="inv-reset" id="invReset">처음 값으로 되돌리기</button>';
+    renderItems();
+  }
+
+  function codeDate(v) {
+    var d = cleanDate(v);
+    return d || '';
   }
 
   function renderItems() {
     var box = ui.root.querySelector('#invItems');
-    box.innerHTML = ui.model.items.map(function (it, i) {
+    if (!box) return;
+    box.innerHTML = (ui.model.items || []).map(function (it, i) {
       return '<div class="inv-item" data-i="' + i + '">' +
         '<div class="r1">' +
-        '<input data-k="name" value="' + esc(it.name) + '" placeholder="품명 (예: LPG / 저압 642~648)">' +
+        '<input data-k="name" value="' + esc(it.name) + '" placeholder="품명 (예: LPG / 저압 6411~6469)">' +
         '<button type="button" data-del="1" aria-label="품목 삭제">✕</button>' +
         '</div>' +
         '<div class="r2">' +
         '<label>규격<input data-k="spec" value="' + esc(it.spec) + '" placeholder="20kg / m³"></label>' +
-        '<label>수량<input data-k="qty" inputmode="numeric" value="' + (it.qty === '' ? '' : money(it.qty)) + '"></label>' +
-        '<label>단가<input data-k="price" inputmode="numeric" value="' + (it.price === '' ? '' : money(it.price)) + '"></label>' +
+        '<label>수량<input data-k="qty" inputmode="numeric" value="' + (it.qty === '' || it.qty == null ? '' : money(it.qty)) + '"></label>' +
+        '<label>단가<input data-k="price" inputmode="numeric" value="' + (it.price === '' || it.price == null ? '' : money(it.price)) + '"></label>' +
         '</div>' +
         '<div class="r3">합계 <b>' + money(it.amount) + '</b> 원</div>' +
         '</div>';
     }).join('');
   }
 
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
   function syncForm() {
     var w = ui.root;
-    w.querySelector('#invDate').value = ui.model.date;
-    w.querySelector('#invSerial').value = ui.model.serial;
-    w.querySelector('#invPrev').value = money(ui.model.prev);
-    w.querySelector('#invPaid').value = money(ui.model.paid);
-    w.querySelector('#invUnpaid').textContent = money(ui.model.unpaid);
+    if (ui.kind === 'bill') {
+      var b = ui.model.bill || {};
+      var set = function (key, val) {
+        var inp = w.querySelector('[data-b="' + key + '"]');
+        if (!inp) return;
+        if (inp.type === 'checkbox') inp.checked = !!val;
+        else inp.value = val;
+      };
+      set('monthLabel', b.monthLabel || '');
+      set('dueDate', codeDate(b.dueDate));
+      set('cur', b.cur === '' || b.cur == null ? '' : qtyNum(b.cur));
+      set('curDate', codeDate(b.curDate));
+      set('prev', b.prev === '' || b.prev == null ? '' : qtyNum(b.prev));
+      set('prevDate', codeDate(b.prevDate));
+      set('price', b.price === '' || b.price == null ? '' : money(b.price));
+      set('prevUnpaid', money(b.prevUnpaid || 0));
+      set('pmStart', b.pm && b.pm.start != null && b.pm.start !== '' ? qtyNum(b.pm.start) : '');
+      set('pmEnd', b.pm && b.pm.end != null && b.pm.end !== '' ? qtyNum(b.pm.end) : '');
+      set('pmUsage', b.pm && b.pm.usage != null && b.pm.usage !== '' ? qtyNum(b.pm.usage) : '');
+      set('pmPrice', b.pm && b.pm.price != null && b.pm.price !== '' ? money(b.pm.price) : '');
+      set('noAmount', !!b.noAmount);
+      var pmA = w.querySelector('#invPmAmount');
+      if (pmA) pmA.value = b.pm && b.pm.amount != null ? money(b.pm.amount) + '원' : '';
+      var bt = w.querySelector('#invBillTotal');
+      if (bt) bt.textContent = b.noAmt ? '\u2013' : (b.total == null ? '\u2013' : money(b.total));
+      return;
+    }
+    var dateEl = w.querySelector('#invDate');
+    if (dateEl) dateEl.value = ui.model.date || '';
+    var serEl = w.querySelector('#invSerial');
+    if (serEl) serEl.value = ui.model.serial || '';
+    var pe = w.querySelector('#invPrev');
+    if (pe) pe.value = money(ui.model.prev);
+    var pd = w.querySelector('#invPaid');
+    if (pd) pd.value = money(ui.model.paid);
+    var un = w.querySelector('#invUnpaid');
+    if (un) un.textContent = money(ui.model.unpaid);
     renderItems();
+  }
+
+  function updateCalcOnly() {
+    if (!ui.root) return;
+    if (ui.kind === 'bill') {
+      var b = ui.model.bill || {};
+      var bt = ui.root.querySelector('#invBillTotal');
+      if (bt) bt.textContent = b.noAmt ? '\u2013' : (b.total == null ? '\u2013' : money(b.total));
+      var pmA = ui.root.querySelector('#invPmAmount');
+      if (pmA) pmA.value = b.pm && b.pm.amount != null ? money(b.pm.amount) + '원' : '';
+    } else {
+      var uEl = ui.root.querySelector('#invUnpaid');
+      if (uEl) uEl.textContent = money(ui.model.unpaid);
+    }
+  }
+
+  function sheetSub() {
+    var name = (ui.model.customer && ui.model.customer.name) || '거래처';
+    if (ui.kind === 'bill') {
+      var b = ui.model.bill || {};
+      if (b.noAmt) return name + ' · ' + (b.monthLabel || '') + ' · 사용량 ' + (b.usage === '' ? '–' : qtyNum(b.usage) + '㎥');
+      return name + ' · ' + (b.monthLabel || '') + ' · 정산금액 ' + (b.total == null ? '–' : money(b.total) + '원');
+    }
+    if (ui.kind === 'receipt') {
+      return name + ' · ' + ui.model.date + ' · 결제금액 ' + money(ui.model.paid) + '원';
+    }
+    return name + ' · ' + ui.model.date + ' · 합계 ' + money(ui.model.total) + '원';
+  }
+
+  function updateHead() {
+    if (!ui.root) return;
+    var tt = ui.root.querySelector('#invTitle');
+    if (tt) tt.textContent = kindLabel(ui.kind);
+    var sub = ui.root.querySelector('#invSub');
+    if (sub) sub.textContent = sheetSub();
+    var sum = ui.root.querySelector('#invEditSum');
+    if (sum) sum.textContent = ui.kind === 'bill'
+      ? '내용 고치기 (월 · 검침 · 단가 · 마감일)'
+      : '내용 고치기 (날짜 · 품목 · 미수금)';
+    var tabs = ui.root.querySelectorAll('.inv-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      var on = tabs[i].getAttribute('data-kind') === ui.kind;
+      tabs[i].classList.toggle('on', on);
+      tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  function setKind(k) {
+    if (!k || ui.kind === k) return;
+    /* 미수 거래처라도 입금표를 고르면 전미수금+합계를 다 받은 것으로 제안 (직접 고칠 수 있음) */
+    if (k === 'receipt' && num(ui.model.paid) === 0) {
+      var full = num(ui.model.prev) + num(ui.model.total);
+      if (full > 0) ui.model.paid = full;
+    }
+    ui.kind = k;
+    ui.model.mode = k;
+    renderEdit();
+    updateHead();
+    syncForm();
+    paint();
   }
 
   function paint() {
     clearTimeout(ui.timer);
     ui.timer = setTimeout(function () {
+      if (!ui.model) return;
       recalc(ui.model);
       ui.model.unpaid = num(ui.model.prev) + num(ui.model.total) - num(ui.model.paid);
-      if (ui.root) ui.root.querySelector('#invUnpaid').textContent = money(ui.model.unpaid);
-      draw(ui.canvas, ui.model, { scale: 2, css: true });
+      if (ui.model.mode !== ui.kind) { ui.model.mode = ui.kind; }
+      updateHead();
+      updateCalcOnly();
+      draw(ui.canvas, ui.model, { scale: 2, css: true, mode: ui.kind });
       refreshDataUrl();
-    }, 80);
+    }, 70);
   }
 
   /* 미니앱에서는 탭과 같은 동작 흐름 안에서 <a download>를 눌러야
@@ -814,23 +1551,22 @@
     if (ui.opt && typeof ui.opt.toast === 'function') ui.opt.toast(msg);
   }
 
-  function sheetSub() {
-    return (ui.model.customer.name || '거래처') + ' · ' + ui.model.date +
-      ' · 합계 ' + money(ui.model.total) + '원';
-  }
-
   function openPanel(customer, transactions, checks, opt) {
     build();
     ui.opt = opt || {};
     ui.base = buildModel(customer, transactions, checks, ui.opt.today);
     ui.model = cloneModel(ui.base);
-    ui.root.querySelector('#invSub').textContent = sheetSub();
+    ui.kind = ui.opt.kind || defaultKind(customer, ui.model);
+    ui.model.mode = ui.kind;
+    renderEdit();
+    updateHead();
     syncForm();
     ui.root.hidden = false;
     document.body.style.overflow = 'hidden';
     requestAnimationFrame(function () { ui.root.classList.add('open'); });
     recalc(ui.model);
-    draw(ui.canvas, ui.model, { scale: 2, css: true });
+    ui.model.unpaid = num(ui.model.prev) + num(ui.model.total) - num(ui.model.paid);
+    draw(ui.canvas, ui.model, { scale: 2, css: true, mode: ui.kind });
     refreshDataUrl();
   }
 
@@ -849,7 +1585,7 @@
 
   function canvasBlob(cb) {
     recalc(ui.model);
-    draw(ui.canvas, ui.model, { scale: 2, css: true });
+    draw(ui.canvas, ui.model, { scale: 2, css: true, mode: ui.kind });
     if (ui.canvas.toBlob) {
       ui.canvas.toBlob(function (b) { cb(b); }, 'image/png');
     } else {
@@ -890,12 +1626,12 @@
   }
 
   function saveImage() {
-    var name = fileName(ui.model);
+    var name = fileName(ui.model, ui.kind);
     var bridge = nativeBridge();
     if (bridge && typeof bridge.saveBase64 === 'function') {
       try {
         recalc(ui.model);
-        draw(ui.canvas, ui.model, { scale: 2, css: true });
+        draw(ui.canvas, ui.model, { scale: 2, css: true, mode: ui.kind });
         bridge.saveBase64(pngBase64(), 'image/png', name);
         toast('이미지로 저장했습니다 · ' + name);
         return;
@@ -920,17 +1656,17 @@
   }
 
   function shareImage() {
-    var name = fileName(ui.model);
-    var text = summaryText(ui.model);
+    var name = fileName(ui.model, ui.kind);
+    var text = summaryText(ui.model, ui.kind);
 
-    /* APK: 명세표 PNG + 거래처 전화번호 + 문자 문구를 안드로이드로 넘긴다.
+    /* APK: 청구서 PNG + 거래처 전화번호 + 문자 문구를 안드로이드로 넘긴다.
        전화번호가 있으면 기본 문자 앱에 사진·본문이 채워진 채로 열리고,
        없으면 앱이 공유 시트를 연다. */
     var bridge = nativeBridge();
     if (bridge && typeof bridge.shareReceipt === 'function') {
       try {
         recalc(ui.model);
-        draw(ui.canvas, ui.model, { scale: 2, css: true });
+        draw(ui.canvas, ui.model, { scale: 2, css: true, mode: ui.kind });
         var tel = firstTel(ui.model);
         bridge.shareReceipt(pngBase64(), tel, text, name);
         toast(tel ? '문자 앱을 엽니다 · ' + name : '공유 화면을 엽니다 · ' + name);
@@ -977,6 +1713,7 @@
   window.SwgasInvoice = {
     SUPPLIER: SUPPLIER,
     PRICE: PRICE,
+    KINDS: KINDS,
     buildModel: buildModel,
     recalc: recalc,
     draw: draw,
@@ -989,9 +1726,12 @@
     fileName: fileName,
     summaryText: summaryText,
     firstTel: firstTel,
+    defaultKind: defaultKind,
     open: openPanel,
     close: closePanel,
     isOpen: isOpen,
+    kind: function () { return ui.kind; },
+    setKind: function (k) { if (ui.built && ui.model) setKind(k); },
     current: function () { return ui.model; }
   };
 })(window, document);

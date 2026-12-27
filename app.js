@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.45';
+  var VERSION = '1.4.46';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -65,7 +65,7 @@
       callsHandled: {},        // 📞 처리 표시한 전화 기록 (키 → 시각)
       callHidden: {},          // 📞 앱에서 지운(숨긴) 전화 기록 (키 → 지운 시각) — v1.4.28
       dueHidden: {},           // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32 · v1.4.36 방문 탭 추천과 공유
-      accountText: ''          // 🧾 거래명세표 입금계좌 문구 (비어 있으면 계좌 줄을 그리지 않음) — v1.4.43
+      accountText: ''          // 🧾 청구서·입금영수증 입금계좌 문구 (비어 있으면 계좌 줄·박스를 그리지 않음) — v1.4.43
     },
     calls: [],                 // 📞 전화 기록 (Code.gs 1.3.8 calls)
     callsAt: 0,
@@ -2683,7 +2683,7 @@
     }
 
     $('#detailBody').innerHTML = html;
-    // 명세표는 상세 화면에 불러온 거래·체크 내역을 그대로 쓴다
+    // 청구서·입금영수증은 상세 화면에 불러온 거래·체크 내역을 그대로 쓴다 (v1.4.46)
     state.detailTx = txAll;
     state.detailChecks = checks;
     renderPhotos(c.code);
@@ -2705,7 +2705,7 @@
     $('#detailCheck').onclick = function () { closeSheet('#detailSheet'); setTimeout(function () { openCheck(c.code); }, 180); };
     var dinv = $('#detailInvoice');
     if (dinv) dinv.onclick = function () {
-      if (!window.SwgasInvoice) return toast('명세표를 열지 못했습니다', 'err');
+      if (!window.SwgasInvoice) return toast('청구서를 열지 못했습니다', 'err');
       /* 입금계좌 문구는 설정에 저장된 값만 쓴다 (v1.4.43 — 코드에 계좌번호를 두지 않음) */
       window.SWGAS_SUPPLIER = { account: state.meta.accountText || '' };
       window.SwgasInvoice.open(c, state.detailTx || [], state.detailChecks || [], { toast: toast });
