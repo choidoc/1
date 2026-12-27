@@ -302,6 +302,18 @@
     var total = sumAmount(items);
     var unpaidNow = num(c.unpaid);
 
+    /* 같은 날짜 수금이 없어도, 미수가 0으로 정리됐고 그 날(또는 그 뒤) 수금 기록이 있으면
+       최근 수금으로 이번 금액을 받은 것으로 본다 (일반 거래처 완납 → 입금영수증 기본 탭). */
+    var recentlyPaid = false;
+    if (!paid && unpaidNow <= 0 && total > 0) {
+      var later = 0;
+      pays.forEach(function (t) {
+        var d = cleanDate(t.date);
+        if (d && d >= date) later += num(t.amount);
+      });
+      if (later > 0) { paid = total; recentlyPaid = true; }
+    }
+
     /* 매출 장부에 아직 안 올라간 용기 교체(체크)에서 만든 청구서는
        이번 금액이 미수금에 들어 있지 않으므로 그대로 더한다. */
     var prev, unpaid;
@@ -337,6 +349,7 @@
       paid: paid,        /* 결제금액 */
       unpaid: unpaid,    /* 총미수금 */
       kind: nameOf(c.kind),
+      recentlyPaid: recentlyPaid,
       mode: 'bill'
     };
 
