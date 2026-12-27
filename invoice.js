@@ -4,22 +4,24 @@
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
-   두 가지 모드 (위쪽 탭 [요금청구서] [입금영수증]) — 2026-12-27 사용자 최종 확정:
-     · bill    = 요금청구서 — templates/서원가스_가스요금_청구서/ 양식
-                 (문서 제목 '가스사용료 청구서' · 남색 #0A3D91 · 검침 3칸 · 전월 띠 2줄 ·
-                  LPG 가스요금 내역 3줄: {월}월 사용금액 · 전월 미수금 · 정산금액 ·
-                  기본료·연체료 없음 · 납부 마감일 띠)
-     · receipt = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
-                 (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
-                  하단 계좌번호 줄 절대 없음)
-   (구 '거래명세표' 미수 품목형 '청구서' 탭은 2026-12-27 사용자 요청으로 UI 에서 뺐다.)
+   세 가지 모드 (위쪽 탭 [요금청구서] [일반 명세표] [입금영수증]) — 2026-12-27 사용자 최종 확정:
+     · bill      = 요금청구서 — templates/서원가스_가스요금_청구서/ 양식
+                   (문서 제목 '가스사용료 청구서' · 남색 #0A3D91 · 검침 3칸 · 전월 띠 2줄 ·
+                    LPG 가스요금 내역 3줄: {월}월 사용금액 · 전월 미수금 · 정산금액 ·
+                    기본료·연체료 없음 · 납부 마감일 띠)
+     · statement = 일반 명세표 — templates/서원가스_거래명세표/ 청구서 디자인(남색 #0A3D91)
+                   (문서 제목 '거래명세표' · 공급받는자/공급자 · 품목 내역 표(동별로 품목 줄을
+                    나눠 추가·수정·삭제) · 2×3 집계 · 총미수금 · 인수자 (인) · 아래 계좌 줄)
+     · receipt   = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
+                   (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
+                    하단 계좌번호 줄 절대 없음)
 
-   기본 선택: 매달(체적) 거래처·미수 상태 → 요금청구서 ·
-              일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증
+   기본 탭: 매달(체적) 거래처 → 요금청구서 · 일반(용기 교체) 미수 거래처 → 일반 명세표 ·
+            일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증
 
    보안 규칙(v1.4.43 유지): 입금계좌 문구는 공개 저장소에 두지 않는다.
    앱(app.js)이 열기 전에 window.SWGAS_SUPPLIER = { account: state.meta.accountText } 로
-   채워 주고, 비어 있으면 요금청구서의 입금 계좌 박스를 그리지 않는다.
+   채워 주고, 비어 있으면 요금청구서의 입금 계좌 박스와 일반 명세표 아래 계좌 줄을 그리지 않는다.
    입금영수증은 accountText 가 있어도 계좌번호를 절대 그리지 않는다.
    ===================================================================== */
 (function (window, document) {
@@ -60,6 +62,7 @@
 
   var KINDS = [
     { key: 'bill', label: '요금청구서', title: '가스사용료 청구서' },
+    { key: 'statement', label: '일반 명세표', title: '거래명세표' },
     { key: 'receipt', label: '입금영수증', title: '입금영수증' }
   ];
   function kindLabel(k) {
@@ -509,14 +512,14 @@
     return JSON.parse(JSON.stringify(m));
   }
 
-  /* 기본 탭: 매달/체적 거래처·미수 상태 → 요금청구서 · 일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증 */
+  /* 기본 탭: 매달/체적 → 요금청구서 · 일반 미수 → 일반 명세표 · 일반 완납(미수 0, 결제금액 > 0) → 입금영수증 */
   function defaultKind(customer, m) {
     var c = customer || {};
     var kind = String(c.kind || '');
     if (kind === '매달' || kind.indexOf('체적') >= 0 || /volume/i.test(kind)) return 'bill';
     if (m && (num(c.unitPrice) > 0 || (m.bill && m.bill.hasVolume))) return 'bill';
     if (m && num(m.unpaid) <= 0 && num(m.paid) > 0) return 'receipt';
-    return 'bill';
+    return 'statement';
   }
 
   /* ── Canvas 그리기 도우미 ──────────────────────────────────────── */
@@ -829,15 +832,18 @@
     return cv;
   }
 
-  /* ── ② 입금영수증 그리기 (초록 #0B7A53 · 입금 완료/일부 입금 배지 · 결제금액) ──
-     하단 계좌번호 줄은 accountText 가 있어도 절대 그리지 않는다. */
-  function drawReceipt(cv, m, opt) {
+  /* ── ② 일반 명세표 / ③ 입금영수증 그리기 (같은 레이아웃 · 색과 문구만 다름) ──
+     · 일반 명세표(receipt=false): 남색 #0A3D91 · 제목 '거래명세표' · 총미수금 ·
+       아래 입금계좌 줄은 accountText 가 있을 때만
+     · 입금영수증(receipt=true):  초록 #0B7A53 · 제목 '입금영수증' + '입금 완료/일부 입금' 배지 ·
+       결제금액 · 하단 계좌번호 줄은 accountText 가 있어도 절대 그리지 않는다 */
+  function drawDoc(cv, m, opt, receipt) {
     opt = opt || {};
     var scale = opt.scale || 2;
     recalc(m);
 
-    var accent = C.green;
-    var tint = C.greenTint;
+    var accent = receipt ? C.green : C.navy;
+    var tint = receipt ? C.greenTint : C.navyTint;
     var ink = C.ink, gray = C.gray;
 
     var items = m.items || [];
@@ -878,28 +884,35 @@
     txtL(g, m.serial || '', mx, metaY, p(11.5), '700', ink);
     txtR(g, '페이지 1 / 1', X1, metaY, p(11), '400', gray);
 
-    /* ── 제목 줄: 입금영수증 + 입금 완료/일부 입금 배지 ── */
+    /* ── 제목 줄: 일반 명세표는 '거래명세표', 입금영수증은 '입금영수증' + 입금 완료/일부 입금 배지 ── */
     var titleY = p(69);
-    var title = '입금영수증';
+    var title = receipt ? '입금영수증' : '거래명세표';
     txtL(g, title, X0, titleY, p(30), '800', ink);
     var tx = X0 + measure(g, title, p(30), '800') + p(11);
 
-    var badge = num(m.unpaid) <= 0 ? '입금 완료' : '일부 입금';
-    var bsize = p(12.5);
-    var bw = measure(g, badge, bsize, '700') + p(24);
-    fillRR(g, tx, titleY - p(12), bw, p(24), p(12), accent);
-    txtC(g, badge, tx + bw / 2, titleY + p(0.2), bsize, '700', '#ffffff');
-    tx += bw + p(9);
+    if (receipt) {
+      var badge = num(m.unpaid) <= 0 ? '입금 완료' : '일부 입금';
+      var bsize = p(12.5);
+      var bw = measure(g, badge, bsize, '700') + p(24);
+      fillRR(g, tx, titleY - p(12), bw, p(24), p(12), accent);
+      txtC(g, badge, tx + bw / 2, titleY + p(0.2), bsize, '700', '#ffffff');
+      tx += bw + p(9);
+    }
     txtL(g, '(공급받는자 보관용)', tx, titleY + p(5), p(12.5), '400', gray);
 
     txtR(g, '서원가스', p(559), p(61.5), p(16.5), '800', ink);
     txtR(g, '033) 342-2290', p(559), p(80.5), p(14.5), '700', ink);
     hline(g, X0, X1, p(97), ink, p(2.2));
 
-    /* ── 맨 위 큰 박스: 결제금액(받은 금액) ── */
+    /* ── 맨 위 큰 박스: 입금영수증은 '결제금액'(받은 금액), 일반 명세표는 '총미수금' ── */
     fillRR(g, X0, p(114), CW, p(72), p(11), accent);
-    txtL(g, '결제금액', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
-    heroAmount(g, money(m.paid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
+    if (receipt) {
+      txtL(g, '결제금액', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
+      heroAmount(g, money(m.paid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
+    } else {
+      txtL(g, '총미수금', p(57.4), p(150.25), p(18.5), '700', '#ffffff');
+      heroAmount(g, money(m.unpaid), '원', p(539.3), p(151.5), p(42.2), p(22.3), '#ffffff');
+    }
 
     /* ── 공급받는자 / 공급자 둥근 박스 ── */
     function party(top, tagText, v) {
@@ -991,13 +1004,15 @@
       ['결제금액', money(m.paid)],
       ['총미수금', money(m.unpaid)]
     ];
-    /* 강조 칸 (결제금액 칸 초록 바탕) */
-    g.save();
-    rrPath(g, X0, sy, gridW, sh, p(10));
-    g.clip();
-    g.fillStyle = tint;
-    g.fillRect(X0 + colW, sy + rowH2, colW, rowH2);
-    g.restore();
+    /* 강조 칸 — 입금영수증은 결제금액 칸 초록 바탕 + 초록 글씨, 일반 명세표는 총미수금 값을 남색으로 */
+    if (receipt) {
+      g.save();
+      rrPath(g, X0, sy, gridW, sh, p(10));
+      g.clip();
+      g.fillStyle = tint;
+      g.fillRect(X0 + colW, sy + rowH2, colW, rowH2);
+      g.restore();
+    }
     /* 칸 구분선 */
     vline(g, X0 + colW, sy, sy + sh, C.lineSoft, p(0.5));
     vline(g, X0 + colW * 2, sy, sy + sh, C.lineSoft, p(0.5));
@@ -1008,7 +1023,9 @@
       var cx0 = X0 + (ci % 3) * colW;
       var cyy = sy + Math.floor(ci / 3) * rowH2 + rowH2 / 2;
       txtL(g, cells[ci][0], cx0 + p(11), cyy, p(10.2), '400', gray);
-      var col = ci === 4 ? accent : ink;
+      var col = ink;
+      if (receipt && ci === 4) col = accent;
+      if (!receipt && ci === 5) col = accent;
       txtR(g, cells[ci][1], cx0 + colW - p(11), cyy, p(12), '800', col);
     }
 
@@ -1018,7 +1035,16 @@
     txtL(g, '인수자', signX + p(12), sy + p(16), p(10.2), '400', gray);
     txtR(g, '(인)', signX + signW - p(12), sy + p(64), p(10.5), '400', gray);
 
-    /* ── 하단: 절취 점선만 — 입금영수증에는 계좌번호 줄을 절대 그리지 않는다 ── */
+    /* ── 하단: 입금계좌 줄(일반 명세표만 · accountText 가 있을 때만) + 절취 점선 ──
+       입금영수증은 accountText 가 있어도 계좌번호를 절대 그리지 않는다. */
+    if (!receipt) {
+      var acct = accountText();
+      if (acct) {
+        var asz = fitFont(g, acct, CW, p(12.5), p(9), '700');
+        txtL(g, acct, X0, p(acctY + 6), asz, '700', ink);
+      }
+    }
+
     g.save();
     g.strokeStyle = C.dash;
     g.lineWidth = p(1.1);
@@ -1033,22 +1059,21 @@
   }
 
   /* ── 그리기 진입점 ─────────────────────────────────────────────
-     opt.mode = 'bill' | 'receipt'  (없으면 m.mode · 기본 bill)       */
+     opt.mode = 'bill' | 'statement' | 'receipt'  (없으면 m.mode · 기본 bill)  */
   function draw(cv, m, opt) {
     opt = opt || {};
     var mode = opt.mode || (m && m.mode) || 'bill';
-    if (mode === 'receipt') return drawReceipt(cv, m, opt);
-    return drawBill(cv, m, opt);
+    if (mode === 'bill') return drawBill(cv, m, opt);
+    return drawDoc(cv, m, opt, mode === 'receipt');
   }
 
   /* ── 파일 이름 · 문자 요약 ───────────────────────────────────── */
   function fileName(m, kind) {
     kind = kind || m.mode || 'bill';
     var who = String((m.customer && m.customer.name) || '거래처').replace(/[\\\/:*?"<>|\s]+/g, '');
-    if (kind === 'receipt') {
-      var ds = String(cleanDate(m.date) || '').replace(/-/g, '');
-      return '입금영수증_' + who + '_' + ds + '.png';
-    }
+    var ds = String(cleanDate(m.date) || '').replace(/-/g, '');
+    if (kind === 'receipt') return '입금영수증_' + who + '_' + ds + '.png';
+    if (kind === 'statement') return '일반명세표_' + who + '_' + ds + '.png';
     var d = cleanDate(m.bill && m.bill.curDate) || cleanDate(m.date) || todayISO();
     return '요금청구서_' + who + '_' + d.slice(0, 4) + d.slice(5, 7) + '.png';
   }
@@ -1056,12 +1081,12 @@
   /* 공유·문자로 보낼 본문 — 모드에 맞춘 고정 안내 4줄 */
   function summaryText(m, kind) {
     kind = kind || (m && m.mode) || 'bill';
-    var t = kind === 'receipt' ? '입금영수증' : '가스요금 청구서';
+    var t = kind === 'receipt' ? '입금영수증' : kind === 'statement' ? '거래명세표' : '가스요금 청구서';
     return '[' + t + ']\n안녕하세요. 고객님.\n요청하신 ' + t + ' 입니다.\n감사합니다.';
   }
 
   /* ══════════════════════════════════════════════════════════════
-     화면(시트) — 미리보기 + 탭(요금청구서·입금영수증) + 고치기 + 공유·저장
+     화면(시트) — 미리보기 + 탭(요금청구서·일반 명세표·입금영수증) + 고치기 + 공유·저장
      ══════════════════════════════════════════════════════════════ */
 
   var CSS = [
@@ -1081,7 +1106,7 @@
     '.inv-x{width:34px;height:34px;border:0;border-radius:50%;background:#eef0f6;color:#4b5163;font-size:16px;line-height:1;flex:none;}',
     '.inv-tabs{display:flex;gap:6px;padding:2px 16px 10px;flex:none;}',
     '.inv-tab{flex:1;height:40px;border:1.5px solid #dfe3ee;border-radius:11px;background:#f4f6fb;color:#4b5163;',
-    '  font-size:13.5px;font-weight:800;letter-spacing:-.02em;cursor:pointer;white-space:nowrap;padding:0 4px;}',
+    '  font-size:13px;font-weight:800;letter-spacing:-.03em;cursor:pointer;white-space:nowrap;padding:0 2px;}',
     '.inv-tab[data-tone="navy"].on{background:#0A3D91;border-color:#0A3D91;color:#fff;}',
     '.inv-tab[data-tone="green"].on{background:#0B7A53;border-color:#0B7A53;color:#fff;}',
     '.inv-body{flex:1 1 auto;overflow-y:auto;padding:0 16px 14px;-webkit-overflow-scrolling:touch;}',
@@ -1502,7 +1527,7 @@
     if (ui.kind === 'receipt') {
       return name + ' · ' + ui.model.date + ' · 결제금액 ' + money(ui.model.paid) + '원';
     }
-    return name + ' · ' + ui.model.date + ' · 합계 ' + money(ui.model.total) + '원';
+    return name + ' · ' + ui.model.date + ' · 총미수금 ' + money(ui.model.unpaid) + '원';
   }
 
   function updateHead() {
