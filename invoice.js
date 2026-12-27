@@ -1,12 +1,13 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
-   맡는 공용 모듈 (v1.4.47 · 2026-12-27 개편).
+   맡는 공용 모듈 (v1.4.49 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만).
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
    세 가지 모드 (위쪽 탭 [요금청구서] [일반 명세표] [입금영수증]) — 2026-12-27 사용자 최종 확정:
      · bill      = 요금청구서 — templates/서원가스_가스요금_청구서/ 양식
-                   (문서 제목 '가스사용료 청구서' · 남색 #0A3D91 · 검침 3칸 · 전월 띠 2줄 ·
+                   (문서 제목 '가스사용료 청구서' · 남색 #0A3D91 · 수신자는 cleanBillName 결과 + ' 님' 만
+                    (주소 줄·(저압) 표시 없음, 2026-12-28 사용자 요청) · 검침 3칸 · 전월 띠 2줄 ·
                     LPG 가스요금 내역 3줄: {월}월 사용금액 · 전월 미수금 · 정산금액 ·
                     기본료·연체료 없음 · 납부 마감일 띠)
      · statement = 일반 명세표 — templates/서원가스_거래명세표/ 청구서 디자인(남색 #0A3D91)
@@ -191,6 +192,24 @@
   }
 
   function nameOf(v) { return String(v == null ? '' : v).trim(); }
+
+  /* 요금청구서 수신자 이름만 뽑는다 — 2026-12-28 사용자 요청
+     ("청구서엔 사용자 이름만 넣어줘. 밑에 주소하고 느티나무집 이런거 빼고").
+     거래처 장부 이름에서 첫 '(' 부터 끝까지(동 이름·설명)를 잘라낸다.
+     예: "김삼영(석화2리)느티나무집" → "김삼영", "최용섭,방희선(압곡리)" → "최용섭,방희선",
+         "제이스틸(주)" → "제이스틸", "나무아래(팔리치)" → "나무아래".
+     괄호가 없는 이름("원명옥", "물안두부", "서원초등학교", "대가집")은 그대로,
+     '(' 로 시작하는 이름("(주)지오 동원썬밸리cc")은 자를 앞부분이 없으니 그대로 둔다. */
+  function cleanBillName(v) {
+    var s = nameOf(v);
+    var at = s.indexOf('(');
+    if (at < 0) at = s.indexOf('（');
+    if (at > 0) {
+      var cut = s.slice(0, at).trim();
+      if (cut) return cut;
+    }
+    return s;
+  }
 
   /* 체적(매달) 매출 줄인지 — 규격 m³ 또는 품명 저압/준저압 */
   function isVolumeTx(t) {
@@ -690,8 +709,11 @@
     /* 입금 계좌 박스가 없으면(계좌 문구 비어 있음) 그 아래 내용을 위로 당긴다 */
     var dy = acct ? 0 : -(375.25 - 254);
 
-    var custName = (m.customer && m.customer.name) || '';
-    var custAddr = (m.customer && m.customer.addr) || '';
+    /* 2026-12-28 사용자 요청: 청구서 수신자는 사람 이름만 ' … 님' 으로 적는다.
+       장부 이름의 괄호(동·설명)와 이름 뒤 (저압) 표시, 그 아래 주소 줄은 뺐다.
+       주소 줄이 있던 만큼(20pt) 정산금액 네이비 박스와 그 아래 내용을 위로 올린다. */
+    var lift = -20;
+    var custName = cleanBillName(m.customer && m.customer.name);
 
     /* 상단 머리글 */
     txtL(g, b.monthLabel || '', X0, p(40), p(14), '700', navy);
@@ -700,36 +722,32 @@
     txtR(g, '033) 342-2290', p(559), p(75), p(16.8), '700', ink);
     hline(g, X0, X1, p(94.35), ink, p(2.2));
 
-    /* 수신자 */
+    /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) */
     var nameText = custName ? custName + ' 님' : '고객 님';
     txtL(g, nameText, p(36.5), p(124.6), p(21), '800', ink);
-    var nw = measure(g, nameText, p(21), '800');
-    if (b.pressure) txtL(g, '(' + b.pressure + ')', p(36.5) + nw + p(5), p(127.6), p(12.4), '400', gray);
-    var addrSize = fitFont(g, custAddr, CW, p(12.8), p(9), '400');
-    txtL(g, custAddr, X0, p(147), addrSize, '400', gray);
 
     /* 정산금액 (네이비 박스) */
-    fillRR(g, X0, p(167), CW, p(66.25), p(11), navy);
+    fillRR(g, X0, p(167 + lift), CW, p(66.25), p(11), navy);
     if (b.noAmt) {
-      txtL(g, '이번 달 사용량', p(57.4), p(198.9), p(18.5), '700', '#ffffff');
-      heroAmount(g, b.usage === '' ? '\u2013' : qtyNum(b.usage), '㎥', p(539.3), p(203.4), p(42.2), p(22.3), '#ffffff');
+      txtL(g, '이번 달 사용량', p(57.4), p(198.9 + lift), p(18.5), '700', '#ffffff');
+      heroAmount(g, b.usage === '' ? '\u2013' : qtyNum(b.usage), '㎥', p(539.3), p(203.4 + lift), p(42.2), p(22.3), '#ffffff');
     } else {
-      txtL(g, '정산금액', p(57.4), p(201.5), p(18.5), '700', '#ffffff');
-      heroAmount(g, b.total == null ? '' : money(b.total), '원', p(539.3), p(203.4), p(42.2), p(22.3), '#ffffff');
+      txtL(g, '정산금액', p(57.4), p(201.5 + lift), p(18.5), '700', '#ffffff');
+      heroAmount(g, b.total == null ? '' : money(b.total), '원', p(539.3), p(203.4 + lift), p(42.2), p(22.3), '#ffffff');
     }
 
     /* 입금 계좌 박스 — 계좌 문구가 있을 때만 (공개 저장소에 계좌번호를 두지 않는다) */
     if (acct) {
-      fillRR(g, X0, p(247), CW, p(114.75), p(11), tint);
-      strokeRR(g, X0, p(247), CW, p(114.75), p(11), navy, p(2.25));
-      txtL(g, '입금 계좌', p(57.45), p(266), p(13.5), '700', navy);
+      fillRR(g, X0, p(247 + lift), CW, p(114.75), p(11), tint);
+      strokeRR(g, X0, p(247 + lift), CW, p(114.75), p(11), navy, p(2.25));
+      txtL(g, '입금 계좌', p(57.45), p(266 + lift), p(13.5), '700', navy);
       var asize = fitFont(g, acct, CW - p(43), p(27), p(13), '800');
-      txtL(g, acct, p(57.75), p(294.65), asize, '800', ink);
-      txtL(g, '※ 입금하실 때 상호와 이름을 꼭 입력해 주세요.', p(58.25), p(342.3), p(13), '700', C.red);
+      txtL(g, acct, p(57.75), p(294.65 + lift), asize, '800', ink);
+      txtL(g, '※ 입금하실 때 상호와 이름을 꼭 입력해 주세요.', p(58.25), p(342.3 + lift), p(13), '700', C.red);
     }
 
     /* 검침 3칸 */
-    var mTop = p(375.25 + dy), mH = p(75.75), mW = p(150.25);
+    var mTop = p(375.25 + dy + lift), mH = p(75.75), mW = p(150.25);
     var bxs = [p(36), p(222.5), p(409)];
 
     function mbox(i, title, numText, dateText, isUsage) {
@@ -758,7 +776,7 @@
     g.fillRect(p(385), mTop + p(41.5), p(12.25), p(2.5));
 
     /* LPG 가스요금 내역 표 (3줄 — 기본료·연체료 없음) */
-    var tdy = p(dy);
+    var tdy = p(dy + lift);
     txtL(g, 'LPG 가스요금 내역', X0, p(476.6) + tdy, p(15.5), '800', ink);
     hline(g, X0, X1, p(488.5) + tdy, ink, p(1.5));
 
@@ -1087,7 +1105,9 @@
   /* ── 파일 이름 · 문자 요약 ───────────────────────────────────── */
   function fileName(m, kind) {
     kind = kind || m.mode || 'bill';
-    var who = String((m.customer && m.customer.name) || '거래처').replace(/[\\\/:*?"<>|\s]+/g, '');
+    /* 요금청구서 파일 이름은 이름만 (2026-12-28) — 일반 명세표·입금영수증은 거래처명 그대로 */
+    var raw = String((m.customer && m.customer.name) || '거래처') || '거래처';
+    var who = String(kind === 'bill' ? cleanBillName(raw) : raw).replace(/[\\\/:*?"<>|\s]+/g, '') || '거래처';
     var ds = String(cleanDate(m.date) || '').replace(/-/g, '');
     if (kind === 'receipt') return '입금영수증_' + who + '_' + ds + '.png';
     if (kind === 'statement') return '일반명세표_' + who + '_' + ds + '.png';
@@ -1535,7 +1555,9 @@
   }
 
   function sheetSub() {
-    var name = (ui.model.customer && ui.model.customer.name) || '거래처';
+    var raw = (ui.model.customer && ui.model.customer.name) || '거래처';
+    /* 요금청구서는 이름만 (2026-12-28) — 예: "김삼영 · 2026년 12월분 · 정산금액 …" */
+    var name = ui.kind === 'bill' ? (cleanBillName(raw) || '거래처') : raw;
     if (ui.kind === 'bill') {
       var b = ui.model.bill || {};
       if (b.noAmt) return name + ' · ' + (b.monthLabel || '') + ' · 사용량 ' + (b.usage === '' ? '–' : qtyNum(b.usage) + '㎥');
@@ -1775,6 +1797,7 @@
     money: money,
     num: num,
     cleanDate: cleanDate,
+    cleanBillName: cleanBillName,
     todayISO: todayISO,
     serialFor: serialFor,
     itemsFromText: itemsFromText,
