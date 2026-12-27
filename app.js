@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.44';
+  var VERSION = '1.4.45';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -45,6 +45,14 @@
     '164': '성우', '166': '성우', '167': '성우', '168': '성우', '217': '성우'
   };
   var SUP_FROM_SHEET = false;   // 시트가 공급처를 내려주기 시작하면 true (표 대신 시트가 기준)
+
+  /* 🏷️ 대납 거래처 (v1.4.45, 2026-12-27 사용자 요청) — 대납 = 공급처가 가스를 충전해 주면
+     그 대금은 서원가스가 공급처에 지불하고, 사용료는 서원가스가 소비자에게 받는 거래.
+     · 동원 — 공급처가 '동원'인 거래처 전부가 대납 (시트에서 동원 공급처가 늘면 자동으로 붙는다, 2026-12-27 기준 거래중지 원명옥을 뺀 12곳)
+     · 성우 — 지정된 3곳만: 주식회사 에이이티피(128) · 김재훈(168) · 물안두부(224)
+     · 횡성 — 지정된 3곳만: 고기나게(199) · 소잡는날(42) · 소소반(78)
+     공급처 배지 옆에 작은 '대납' 표시만 붙인다. 시트/장부 데이터는 바꾸지 않는다. */
+  var DAENAP_CODES = [128, 168, 224, 42, 78, 199];
 
   var state = {
     customers: [],
@@ -704,11 +712,20 @@
     return SUPPLIER_BY_CODE[String(c.code != null ? c.code : '')] || '';
   }
 
+  /* 🏷️ 대납 거래처인지 — 공급처가 '동원'이면 전부 대납, 성우·횡성은 위 DAENAP_CODES 6곳만 대납.
+     (거래중지 거래처는 목록·검색에 나오지 않으므로 따로 빼지 않는다) */
+  function isDaenap(c) {
+    if (!c) return false;
+    if (supplierOf(c) === '동원') return true;
+    return DAENAP_CODES.indexOf(Number(c.code)) >= 0;
+  }
+
   function supBadge(c) {
     var s = supplierOf(c);
     if (!s) return '';
     var cls = SUP_CLASS[s];
-    return '<span class="badge sup' + (cls ? ' ' + cls : '') + '">' + esc(s) + '</span>';
+    return '<span class="badge sup' + (cls ? ' ' + cls : '') + '">' + esc(s) + '</span>' +
+      (isDaenap(c) ? '<span class="badge daenap">대납</span>' : '');
   }
 
   /* 🧾 전자세금계산서 발행 대상 배지 */
@@ -1264,6 +1281,7 @@
             ? '마지막 <b>' + esc(fmtDateShort(due.date)) + '</b>'
             : '<span class="muted">방문 기록 없음</span>') +
           (sup ? '<span class="due-sup ' + esc(SUP_CLASS[sup] || '') + '">' + esc(sup) + '</span>' : '') +
+          (sup && isDaenap(c) ? '<span class="due-daenap">대납</span>' : '') +
         '</div>' +
         (addr
           ? '<div class="due-row addr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span class="addr-t">' + esc(addr) + '</span></div>'
