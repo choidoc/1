@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="서원가스 현장 체크 · 거래처 관리">
 <title>서원가스 현장체크</title>
-<link rel="stylesheet" href="styles.css?v=1.4.55">
+<link rel="stylesheet" href="styles.css?v=1.4.56">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -62,6 +62,12 @@
 
   <!-- 거래처 목록 -->
   <main class="view active" id="view-list">
+    <!-- 🧾 매달 거래처 청구서 준비 버튼 (v1.4.56) — 칩 줄 아래, 목록 머리줄 위 -->
+    <button class="prep-open" id="prepOpen" type="button">
+      <span class="ico" aria-hidden="true">🧾</span>
+      <span class="t">매달 거래처 청구서 준비</span>
+      <span class="n" id="prepCount">0곳</span>
+    </button>
     <div class="list-head">
       <div class="list-count" id="listCount">거래처</div>
       <button class="sort-btn" id="sortBtn">매달 먼저</button>
@@ -159,6 +165,8 @@
           <input class="input" id="apiToken" type="password" placeholder="Apps Script에 토큰을 설정한 경우 입력" autocomplete="off" spellcheck="false">
           <label class="field-label" for="accountText" style="margin-top:12px">청구서·명세표 입금계좌 문구</label>
           <input class="input" id="accountText" type="text" placeholder="예: 입금계좌 : 농협 000-00-000000 서원가스" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="accountTextSw" style="margin-top:12px">성우가스 입금계좌 문구 (성우가스 명의 8곳)</label>
+          <input class="input" id="accountTextSw" type="text" placeholder="예: 입금계좌 : 농협 000-0000-0000-00 횡성성우가스" autocomplete="off" spellcheck="false">
           <div class="btn-row">
             <button class="btn" id="btnTest">연결 확인</button>
             <button class="btn primary" id="btnSaveUrl">저장</button>
@@ -247,7 +255,7 @@
       <div class="panel">
         <div class="panel-head"><h2>앱 정보</h2></div>
         <div class="panel-body">
-          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.55</span></div>
+          <div class="kv"><span class="k">버전</span><span class="v" id="appVersion">1.4.56</span></div>
           <div class="kv"><span class="k">저장 위치</span><span class="v">이 폰(오프라인 저장)</span></div>
           <div class="kv"><span class="k">장부 시트</span><span class="v">서원가스_거래처_장부 (구글 시트)</span></div>
           <div class="btn-row" style="margin-top:14px">
@@ -742,7 +750,66 @@
   </div>
 </div>
 
-<script src="invoice.js?v=1.4.55"></script>
-<script src="app.js?v=1.4.55"></script>
+<!-- 🧾 매달 거래처 청구서 준비 — 고를 거래처 고르기 시트 (v1.4.56) -->
+<section class="sheet tall prep-sheet" id="prepSheet" role="dialog" aria-modal="true" aria-labelledby="prepTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <h2 id="prepTitle">매달 거래처 청구서 준비</h2>
+      <div class="s" id="prepSub">매달 거래처 0곳 중 청구서 끊을 곳만 골라 주세요</div>
+    </div>
+    <button class="close-x" id="prepClose" type="button" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="prep-top">
+    <div class="prep-chips" id="prepChips" role="group" aria-label="청구서 대상 고르기">
+      <button class="prep-chip" type="button" data-prep-filter="unpaid" aria-pressed="true">미수 있는 곳</button>
+      <button class="prep-chip" type="button" data-prep-filter="all" aria-pressed="false">전체</button>
+      <button class="prep-chip clear" type="button" data-prep-clear="1">비우기</button>
+    </div>
+    <div class="prep-sum" id="prepSum">고른 0곳 · 미수 0원</div>
+  </div>
+  <div class="sheet-body prep-body" id="prepList"></div>
+  <div class="sheet-foot">
+    <button class="btn" id="prepCancel" type="button">닫기</button>
+    <button class="btn primary" id="prepGo" type="button" disabled>고른 0곳 준비하기</button>
+  </div>
+</section>
+
+<!-- 🧾 청구서 준비 — 고른 거래처의 요금청구서 미리보기 + 문자 초안 (v1.4.56) -->
+<section class="sheet tall prep-sheet" id="prepView" role="dialog" aria-modal="true" aria-labelledby="prepViewTitle">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="t">
+      <div class="prep-vtitle"><h2 id="prepViewTitle">청구서 준비</h2><span class="prep-vcnt" id="prepViewCnt">1 / 1</span></div>
+      <div class="s" id="prepViewSub"></div>
+    </div>
+    <button class="close-x" id="prepViewClose" type="button" aria-label="닫기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body prep-vbody" id="prepViewBody">
+    <div class="prep-paper"><canvas id="prepCanvas" aria-label="요금청구서 미리보기"></canvas></div>
+    <div class="prep-draft-head">
+      <span>문자 초안</span>
+      <span class="muted">저장·발송하지 않습니다 · 복사·공유만</span>
+    </div>
+    <pre class="prep-draft" id="prepDraft"></pre>
+    <div class="prep-draft-btns">
+      <button class="btn" id="prepCopy" type="button">복사</button>
+      <button class="btn primary" id="prepShare" type="button">공유</button>
+    </div>
+    <div class="prep-note">청구서 그림과 문자 초안은 화면에서만 만듭니다. 장부·시트는 바꾸지 않습니다.</div>
+  </div>
+  <div class="sheet-foot prep-vfoot">
+    <button class="btn" id="prepPrev" type="button">이전</button>
+    <button class="btn invoice" id="prepOpenInv" type="button">청구서 열기</button>
+    <button class="btn primary" id="prepNext" type="button">다음</button>
+  </div>
+</section>
+
+<script src="invoice.js?v=1.4.56"></script>
+<script src="app.js?v=1.4.56"></script>
 </body>
 </html>

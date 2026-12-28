@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.55';
+  var VERSION = '1.4.56';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -46,13 +46,14 @@
   };
   var SUP_FROM_SHEET = false;   // 시트가 공급처를 내려주기 시작하면 true (표 대신 시트가 기준)
 
-  /* 🏷️ 대납 거래처 (v1.4.45, 2026-12-27 사용자 요청) — 대납 = 공급처가 가스를 충전해 주면
+  /* 🏷️ 대납 거래처 (v1.4.45, 2026-12-27 사용자 요청 · v1.4.56 2026-12-28 유병서(석화2리, 75) 추가) — 대납 = 공급처가 가스를 충전해 주면
      그 대금은 서원가스가 공급처에 지불하고, 사용료는 서원가스가 소비자에게 받는 거래.
      · 동원 — 공급처가 '동원'인 거래처 전부가 대납 (시트에서 동원 공급처가 늘면 자동으로 붙는다, 2026-12-27 기준 거래중지 원명옥을 뺀 12곳)
      · 성우 — 지정된 3곳만: 주식회사 에이이티피(128) · 김재훈(168) · 물안두부(224)
      · 횡성 — 지정된 3곳만: 고기나게(199) · 소잡는날(42) · 소소반(78)
+     · 따로 지정 — 유병서(석화2리, 75) 대납 (2026-12-28 사용자 지시 "유병서 대납이야 수정해")
      공급처 배지 옆에 작은 '대납' 표시만 붙인다. 시트/장부 데이터는 바꾸지 않는다. */
-  var DAENAP_CODES = [128, 168, 224, 42, 78, 199];
+  var DAENAP_CODES = [128, 168, 224, 42, 78, 199, 75];
 
   var state = {
     customers: [],
@@ -65,7 +66,8 @@
       callsHandled: {},        // 📞 처리 표시한 전화 기록 (키 → 시각)
       callHidden: {},          // 📞 앱에서 지운(숨긴) 전화 기록 (키 → 지운 시각) — v1.4.28
       dueHidden: {},           // 🚚 '방문 추천'에서 이번 달 숨긴 거래처 (코드 → 'YYYY-MM', KST) — v1.4.32 · v1.4.36 방문 탭 추천과 공유
-      accountText: ''          // 🧾 청구서·입금영수증 입금계좌 문구 (비어 있으면 계좌 줄·박스를 그리지 않음) — v1.4.43
+      accountText: '',         // 🧾 청구서·입금영수증 입금계좌 문구 (비어 있으면 계좌 줄·박스를 그리지 않음) — v1.4.43
+      accountTextSw: ''        // 🏷️ 성우가스 명의 8곳 청구서 입금계좌 문구 (비어 있으면 계좌 박스·줄을 그리지 않음) — v1.4.56
     },
     calls: [],                 // 📞 전화 기록 (Code.gs 1.3.8 calls)
     callsAt: 0,
@@ -562,6 +564,7 @@
       state.meta = Object.assign(state.meta, d.meta || {});
       state.meta.token = state.meta.token == null ? '' : String(state.meta.token);
       state.meta.accountText = state.meta.accountText == null ? '' : String(state.meta.accountText);
+      state.meta.accountTextSw = state.meta.accountTextSw == null ? '' : String(state.meta.accountTextSw);
       if (!state.meta.infoPending) state.meta.infoPending = {};
       if (!state.meta.plan || typeof state.meta.plan !== 'object' || Array.isArray(state.meta.plan)) state.meta.plan = {};
       if (!state.meta.callsHandled || typeof state.meta.callsHandled !== 'object' || Array.isArray(state.meta.callsHandled)) state.meta.callsHandled = {};
@@ -757,7 +760,7 @@
     return SUPPLIER_BY_CODE[String(c.code != null ? c.code : '')] || '';
   }
 
-  /* 🏷️ 대납 거래처인지 — 공급처가 '동원'이면 전부 대납, 성우·횡성은 위 DAENAP_CODES 6곳만 대납.
+  /* 🏷️ 대납 거래처인지 — 공급처가 '동원'이면 전부 대납, 성우·횡성 지정 6곳과 유병서(석화2리, 75)까지 위 DAENAP_CODES 7곳만 대납.
      (거래중지 거래처는 목록·검색에 나오지 않으므로 따로 빼지 않는다) */
   function isDaenap(c) {
     if (!c) return false;
@@ -1589,6 +1592,7 @@
       b.setAttribute('aria-pressed', String(b.getAttribute('data-filter') === state.filter));
     });
     $('#brandSub').textContent = '거래처 ' + nAll + '곳 · 매달 ' + nMonthly + '곳';
+    prepUpdateCount();
   }
 
   /* ------------------------------ 체크 시트 ------------------------------ */
@@ -2756,7 +2760,7 @@
     if (dinv) dinv.onclick = function () {
       if (!window.SwgasInvoice) return toast('청구서를 열지 못했습니다', 'err');
       /* 입금계좌 문구는 설정에 저장된 값만 쓴다 (v1.4.43 — 코드에 계좌번호를 두지 않음) */
-      window.SWGAS_SUPPLIER = { account: state.meta.accountText || '' };
+      window.SWGAS_SUPPLIER = { account: state.meta.accountText || '', accountSw: state.meta.accountTextSw || '' };
       window.SwgasInvoice.open(c, state.detailTx || [], state.detailChecks || [], { toast: toast });
     };
     $('#detailTel').onclick = function () {
@@ -4412,6 +4416,7 @@
     $('#scriptUrl').value = state.meta.url || '';
     if ($('#apiToken')) $('#apiToken').value = state.meta.token || '';
     if ($('#accountText')) $('#accountText').value = state.meta.accountText || '';
+    if ($('#accountTextSw')) $('#accountTextSw').value = state.meta.accountTextSw || '';
     $('#connState').textContent = state.meta.url ? '연결됨' : '미연결';
     $('#lastSync').textContent = state.meta.lastSync ? fmtDateTime(state.meta.lastSync) : '—';
     var pending = state.outbox.filter(function (o) { return o.status === 'pending'; }).length;
@@ -4899,6 +4904,401 @@
     if (tab === 'settings') renderSettings();
   }
 
+  /* ══════════════ 🧾 매달 거래처 청구서 준비 (v1.4.56) ══════════════
+     거래처 탭 버튼 → 매달 거래처 중 청구서 끊을 곳 고르기 시트 → 고른 곳 준비하기
+     → 요금청구서 미리보기(캔버스) + 문자 초안(복사·공유). 저장·발송 없음, 장부·시트 무변경. */
+
+  /* 🧾 문자 초안 6줄 — TODO: 병석님이 준 6줄 원문으로 교체 (2026-12-28 뮤즈 단톡에 원문 요청, 아직 못 받음).
+     지금은 임시 문구이고, {상호} {이름} {월} {사용량} {사용금액} {전월미수} {정산금액} {마감일} {전화} 자리는
+     buildPrepDraft(c, model) 이 고객별 값으로 채운다(성우가스 명의 8곳은 상호·전화도 성우가스). 원문을 받으면 아래 6줄만 바꾸면 된다. */
+  var PREP_DRAFT = [
+    '[{상호}] {이름}님, {월} 가스요금 청구서입니다.',
+    '이번 달 사용량 {사용량}㎥ · 사용금액 {사용금액}',
+    '전월 미수금 {전월미수} · 정산금액 {정산금액}',
+    '납부 마감일은 {마감일}입니다.',
+    '문의 전화는 {상호} {전화}입니다.',
+    '감사합니다.'
+  ];
+
+  var prep = {
+    filter: 'unpaid',      // 'unpaid' = 미수 있는 곳 | 'all' = 전체
+    checked: {},           // 코드 → true
+    items: [],             // '준비하기'로 고른 거래처 코드 (순서)
+    idx: 0,                // 지금 보고 있는 거래처
+    cache: {},             // 코드 → {transactions, checks}
+    seq: 0,
+    model: null,
+    draft: '',
+    ready: false
+  };
+
+  /* 이름에서 첫 '(' 앞부분만 — invoice.js cleanBillName 과 같은 규칙 */
+  function prepCleanName(c) {
+    var raw = String((c && c.name) || '');
+    if (window.SwgasInvoice && typeof window.SwgasInvoice.cleanBillName === 'function') {
+      return window.SwgasInvoice.cleanBillName(raw);
+    }
+    var at = raw.indexOf('(');
+    if (at < 0) at = raw.indexOf('（');
+    if (at > 0) { var cut = raw.slice(0, at).trim(); if (cut) return cut; }
+    return raw;
+  }
+
+  /* 매달 거래처 목록 — 거래처 탭과 같은 정렬(route·due·unpaid·name), 거래중지 제외 */
+  function prepSort(arr) {
+    var key = state.sort || 'route';
+    if (key === 'route') {
+      arr.sort(function (a, b) {
+        var ra = monthlyRank(a), rb = monthlyRank(b);
+        if (ra !== rb) return ra - rb;
+        return String(a.name).localeCompare(String(b.name), 'ko');
+      });
+    } else if (key === 'due') {
+      arr.sort(function (a, b) {
+        var da = dueInfo(a).days, db = dueInfo(b).days;
+        if (da === null && db === null) return String(a.name).localeCompare(String(b.name), 'ko');
+        if (da === null) return 1;
+        if (db === null) return -1;
+        return db - da;
+      });
+    } else if (key === 'unpaid') {
+      arr.sort(function (a, b) {
+        var ua = Number(a.unpaid || 0), ub = Number(b.unpaid || 0);
+        if (ub !== ua) return ub - ua;
+        return String(a.name).localeCompare(String(b.name), 'ko');
+      });
+    } else {
+      arr.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ko'); });
+    }
+    return arr;
+  }
+
+  function prepMonthly() {
+    return prepSort(state.customers.filter(function (c) { return c.kind === '매달' && !isStopped(c); }));
+  }
+
+  function prepUpdateCount() {
+    var el = $('#prepCount');
+    if (!el) return;
+    el.textContent = prepMonthly().length + '곳';
+  }
+
+  function prepRowHTML(c) {
+    var code = String(c.code);
+    var full = String(c.name || '');
+    var clean = prepCleanName(c) || full || '거래처';
+    var alias = clean !== full ? full : '';
+    var mk = c.lastMeter;
+    if (mk === '' || mk == null) mk = c.lastReading;
+    var meterTxt = (mk === '' || mk == null) ? '—' : String(mk);
+    var u = Number(c.unpaid || 0);
+    var on = !!prep.checked[code];
+    return '<label class="prep-row' + (on ? ' checked' : '') + '" data-prep-code="' + esc(code) + '">' +
+      '<input type="checkbox" class="prep-cb" data-prep-code="' + esc(code) + '"' + (on ? ' checked' : '') + ' aria-label="' + esc(clean) + ' 선택">' +
+      '<span class="prep-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>' +
+      '<span class="prep-main">' +
+        '<span class="prep-l1">' +
+          '<span class="prep-name">' + esc(clean) + '</span>' +
+          (alias ? '<span class="prep-alias">' + esc(alias) + '</span>' : '') +
+          (c.taxInvoice ? taxBadge(c) : '') +
+        '</span>' +
+        '<span class="prep-meta">마지막 체크 ' + esc(c.lastCheck || '—') + ' · 계량기 ' + esc(meterTxt) + '</span>' +
+      '</span>' +
+      '<span class="prep-amt' + (u > 0 ? ' on' : '') + '">' + fmtNum(u) + '원</span>' +
+    '</label>';
+  }
+
+  function prepUpdateSummary() {
+    var all = prepMonthly();
+    var m = 0, sum = 0;
+    all.forEach(function (c) {
+      if (!prep.checked[String(c.code)]) return;
+      m += 1;
+      var u = Number(c.unpaid || 0);
+      if (u > 0) sum += u;
+    });
+    var sumEl = $('#prepSum');
+    if (sumEl) sumEl.textContent = '고른 ' + m + '곳 · 미수 ' + fmtNum(sum) + '원';
+    var go = $('#prepGo');
+    if (go) { go.disabled = m === 0; go.textContent = '고른 ' + m + '곳 준비하기'; }
+  }
+
+  function prepRender() {
+    var all = prepMonthly();
+    var sub = $('#prepSub');
+    if (sub) sub.textContent = '매달 거래처 ' + all.length + '곳 중 청구서 끊을 곳만 골라 주세요';
+    $$('#prepChips .prep-chip').forEach(function (b) {
+      var f = b.getAttribute('data-prep-filter');
+      if (f) b.setAttribute('aria-pressed', String(f === prep.filter));
+    });
+    var vis = prep.filter === 'unpaid'
+      ? all.filter(function (c) { return Number(c.unpaid || 0) > 0; })
+      : all;
+    var box = $('#prepList');
+    if (box) {
+      box.innerHTML = vis.length
+        ? vis.map(prepRowHTML).join('')
+        : '<div class="loading-line">' + (prep.filter === 'unpaid' ? '미수금 있는 매달 거래처가 없습니다' : '매달 거래처가 없습니다') + '</div>';
+    }
+    prepUpdateSummary();
+    prepUpdateCount();
+  }
+
+  /* 버튼을 누르면 시트를 기본 상태로 연다 — '미수 있는 곳' 필터, 미수>0 인 곳 모두 체크 */
+  function prepOpen() {
+    var all = prepMonthly();
+    prep.filter = 'unpaid';
+    prep.checked = {};
+    all.forEach(function (c) { if (Number(c.unpaid || 0) > 0) prep.checked[String(c.code)] = true; });
+    prep.items = [];
+    prep.idx = 0;
+    prep.cache = {};
+    prep.draft = '';
+    prep.model = null;
+    prep.ready = false;
+    prep.seq += 1;
+    prepRender();
+    openSheet('#prepSheet');
+  }
+
+  function prepSetFilter(f) {
+    if (f !== 'unpaid' && f !== 'all') return;
+    prep.filter = f;             /* 필터를 바꿔도 체크 상태는 그대로 */
+    prepRender();
+  }
+
+  function prepClear() {
+    prep.checked = {};
+    prepRender();
+  }
+
+  function prepGo() {
+    var all = prepMonthly();
+    var chosen = all.filter(function (c) { return !!prep.checked[String(c.code)]; });
+    if (!chosen.length) return;
+    prep.items = chosen.map(function (c) { return String(c.code); });
+    prep.idx = 0;
+    prep.seq += 1;
+    prep.ready = false;
+    closeSheet('#prepSheet');
+    openSheet('#prepView');
+    prepShow();
+  }
+
+  function prepMove(dir) {
+    var j = prep.idx + dir;
+    if (j < 0 || j >= prep.items.length) return;
+    prep.idx = j;
+    prepShow();
+    var body = $('#prepViewBody');
+    if (body) body.scrollTop = 0;
+  }
+
+  /* 거래처 한 곳의 거래 내역·체크 — 상세 화면과 같은 방식(캐시 → 시트 customer, 로컬 수금 합침) */
+  function prepDataFor(c) {
+    var code = String(c.code);
+    if (prep.cache[code]) return Promise.resolve(prep.cache[code]);
+    var checks = state.checks.filter(function (x) { return String(x.code) === code; });
+    function build(tx) {
+      var remoteCount = {};
+      (tx || []).forEach(function (t) {
+        if (String(t.type) !== '수금') return;
+        var k = String(t.date) + '|' + Number(t.amount);
+        remoteCount[k] = (remoteCount[k] || 0) + 1;
+      });
+      var localTx = state.collections.filter(function (x) { return String(x.code) === code; })
+        .filter(function (x) {
+          var k = String(x.date) + '|' + Number(x.amount);
+          if (remoteCount[k]) { remoteCount[k]--; return false; }
+          return true;
+        })
+        .map(function (x) {
+          return {
+            date: x.date, type: '수금', item: '수금', spec: '', amount: x.amount,
+            memo: [x.method, x.memo].filter(String).join(' · '), local: true, colId: x.id
+          };
+        });
+      return sortTx((tx || []).concat(localTx));
+    }
+    var cached = state.txCache[code] || state.txCache[String(code)] || null;
+    if (!cached) {
+      try { cached = JSON.parse(sessionStorage.getItem('swgas.tx.' + code) || 'null'); } catch (e) { cached = null; }
+      if (cached) state.txCache[code] = cached;
+    }
+    if (state.meta.url && !cached) {
+      return apiGet('action=customer&code=' + encodeURIComponent(code) + '&tx=600').then(function (d) {
+        var tx = (d && d.ok && d.transactions) ? d.transactions : [];
+        if (d && d.ok && d.transactions) {
+          state.txCache[code] = tx;
+          try { sessionStorage.setItem('swgas.tx.' + code, JSON.stringify(tx)); } catch (e) {}
+        }
+        var out = { transactions: build(tx), checks: checks };
+        prep.cache[code] = out;
+        return out;
+      }).catch(function () {
+        var out = { transactions: build(cached || []), checks: checks };
+        prep.cache[code] = out;
+        return out;
+      });
+    }
+    var out = { transactions: build(cached || []), checks: checks };
+    prep.cache[code] = out;
+    return Promise.resolve(out);
+  }
+
+  /* 고객별 문자 초안 — PREP_DRAFT 6줄의 {…} 자리를 채운다 */
+  function buildPrepDraft(c, model) {
+    var b = (model && model.bill) || {};
+    var name = prepCleanName(c) || '고객';
+    function won(v) { return (v === '' || v == null) ? '–' : fmtNum(v) + '원'; }
+    var usage = (b.usage === '' || b.usage == null) ? '–' : fmtNum(b.usage);
+    var map = {
+      '이름': name,
+      '월': b.monthLabel || '',
+      '사용량': usage,
+      '사용금액': b.noAmt ? '–' : won(b.usageAmount),
+      '전월미수': won(b.prevUnpaid || 0),
+      '정산금액': b.noAmt ? '–' : won(b.total),
+      '마감일': b.dueDate || '–'
+    };
+    var sup = (window.SwgasInvoice && window.SwgasInvoice.supplierFor)
+      ? window.SwgasInvoice.supplierFor(c)
+      : { name: '서원가스', tel: '033-342-2290' };
+    map['상호'] = sup.name || '서원가스';
+    map['전화'] = sup.tel || '033-342-2290';
+    return PREP_DRAFT.map(function (line) {
+      return line.replace(/\{([^}]+)\}/g, function (m, k) { return map[k] != null ? map[k] : m; });
+    }).join('\n');
+  }
+
+  function prepShow() {
+    var code = prep.items[prep.idx];
+    var c = code ? findCustomer(code) : null;
+    if (!c) return;
+    var name = prepCleanName(c) || '거래처';
+    var n = prep.items.length;
+    var cnt = $('#prepViewCnt');
+    if (cnt) cnt.textContent = (prep.idx + 1) + ' / ' + n;
+    var sub = $('#prepViewSub');
+    if (sub) sub.innerHTML = esc(name) + ' · 미수 <b class="prep-vunpaid' + (Number(c.unpaid || 0) > 0 ? ' on' : '') + '">' + fmtNum(Number(c.unpaid || 0)) + '원</b>';
+    var pv = $('#prepPrev'); if (pv) pv.disabled = prep.idx <= 0;
+    var nx = $('#prepNext'); if (nx) nx.disabled = prep.idx >= n - 1;
+    prep.ready = false;
+    var draftEl = $('#prepDraft');
+    if (draftEl) draftEl.textContent = '불러오는 중…';
+    var invBtn = $('#prepOpenInv');
+    if (invBtn) invBtn.disabled = true;
+    var seq = ++prep.seq;
+    prepDataFor(c).then(function (d) {
+      if (seq !== prep.seq) return;
+      if (prep.items[prep.idx] !== String(c.code)) return;
+      if (!window.SwgasInvoice) { if (draftEl) draftEl.textContent = '청구서를 열지 못했습니다'; return; }
+      var model = window.SwgasInvoice.buildModel(c, d.transactions || [], d.checks || []);
+      window.SWGAS_SUPPLIER = { account: state.meta.accountText || '', accountSw: state.meta.accountTextSw || '' };
+      try {
+        window.SwgasInvoice.draw($('#prepCanvas'), model, { scale: 2, css: true, mode: 'bill' });
+      } catch (e) {
+        if (draftEl) draftEl.textContent = '청구서 미리보기를 그리지 못했습니다';
+      }
+      prep.model = model;
+      prep.draft = buildPrepDraft(c, model);
+      if (draftEl) draftEl.textContent = prep.draft;
+      prep.ready = true;
+      if (invBtn) invBtn.disabled = false;
+    });
+  }
+
+  function prepOpenInv() {
+    var code = prep.items[prep.idx];
+    var c = code ? findCustomer(code) : null;
+    if (!c) return;
+    if (!window.SwgasInvoice) return toast('청구서를 열지 못했습니다', 'err');
+    var d = prep.cache[String(c.code)];
+    if (!d) return toast('거래 내역을 불러오는 중…', 'warn');
+    window.SWGAS_SUPPLIER = { account: state.meta.accountText || '', accountSw: state.meta.accountTextSw || '' };
+    window.SwgasInvoice.open(c, d.transactions || [], d.checks || [], { toast: toast });
+  }
+
+  function prepExecCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function prepCopyDraft() {
+    var text = prep.draft || '';
+    if (!text) return;
+    function done(ok) { toast(ok ? '문자 초안을 복사했습니다' : '복사하지 못했습니다', ok ? 'ok' : 'warn'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); })
+        .catch(function () { done(prepExecCopy(text)); });
+    } else {
+      done(prepExecCopy(text));
+    }
+  }
+
+  function prepShareDraft() {
+    var text = prep.draft || '';
+    if (!text) return;
+    if (navigator.share) {
+      navigator.share({ title: '서원가스 청구서 문자 초안', text: text }).catch(function (err) {
+        if (err && (err.name === 'AbortError' || err.name === 'NotAllowedError')) return;
+        prepCopyDraft();
+      });
+    } else {
+      var ok = prepExecCopy(text);
+      toast(ok ? '공유 기능이 없어 초안을 복사했습니다' : '공유·복사가 되지 않았습니다', ok ? 'ok' : 'warn');
+    }
+  }
+
+  function bindPrep() {
+    var op = $('#prepOpen');
+    if (op) op.addEventListener('click', prepOpen);
+    var pcl = $('#prepClose');
+    if (pcl) pcl.addEventListener('click', function () { closeSheet('#prepSheet'); });
+    var pca = $('#prepCancel');
+    if (pca) pca.addEventListener('click', function () { closeSheet('#prepSheet'); });
+    var pvc = $('#prepViewClose');
+    if (pvc) pvc.addEventListener('click', function () { closeSheet('#prepView'); });
+    var pgo = $('#prepGo');
+    if (pgo) pgo.addEventListener('click', prepGo);
+    var chips = $('#prepChips');
+    if (chips) chips.addEventListener('click', function (e) {
+      var b = e.target.closest('.prep-chip');
+      if (!b) return;
+      if (b.hasAttribute('data-prep-clear')) { prepClear(); return; }
+      var f = b.getAttribute('data-prep-filter');
+      if (f) prepSetFilter(f);
+    });
+    var plist = $('#prepList');
+    if (plist) plist.addEventListener('change', function (e) {
+      var cb = e.target.closest('.prep-cb');
+      if (!cb) return;
+      var code = String(cb.getAttribute('data-prep-code'));
+      if (cb.checked) prep.checked[code] = true; else delete prep.checked[code];
+      var row = cb.closest('.prep-row');
+      if (row) row.classList.toggle('checked', cb.checked);
+      prepUpdateSummary();
+    });
+    var pv = $('#prepPrev');
+    if (pv) pv.addEventListener('click', function () { prepMove(-1); });
+    var nx = $('#prepNext');
+    if (nx) nx.addEventListener('click', function () { prepMove(1); });
+    var cp = $('#prepCopy');
+    if (cp) cp.addEventListener('click', prepCopyDraft);
+    var sh = $('#prepShare');
+    if (sh) sh.addEventListener('click', prepShareDraft);
+    var oi = $('#prepOpenInv');
+    if (oi) oi.addEventListener('click', prepOpenInv);
+  }
+
   /* ------------------------------ 이벤트 연결 ------------------------------ */
 
   function bind() {
@@ -5310,14 +5710,16 @@
       var url = $('#scriptUrl').value.trim();
       var tok = $('#apiToken') ? $('#apiToken').value.trim() : '';
       var acct = $('#accountText') ? $('#accountText').value.trim() : (state.meta.accountText || '');
+      var acctSw = $('#accountTextSw') ? $('#accountTextSw').value.trim() : (state.meta.accountTextSw || '');
       if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec/.test(url)) {
         if (!url.startsWith('https://')) return toast('https://script.google.com/... 주소를 붙여넣어 주세요', 'warn');
       }
       state.meta.url = url;
       state.meta.token = tok;
       state.meta.accountText = acct;
+      state.meta.accountTextSw = acctSw;
       save(); renderSettings();
-      toast(url ? (tok ? '주소와 비밀 토큰을 저장했습니다' : '주소를 저장했습니다') : (acct ? '입금계좌 문구를 저장했습니다' : '주소를 지웠습니다'), 'ok');
+      toast(url ? (tok ? '주소와 비밀 토큰을 저장했습니다' : '주소를 저장했습니다') : (acct || acctSw ? '입금계좌 문구를 저장했습니다' : '주소를 지웠습니다'), 'ok');
       if (url) {
         apiGet('action=ping').then(function (d) {
           if (d && d.ok) {
@@ -5387,6 +5789,7 @@
       state.inspRows = []; state.inspFull = null; state.inspOpen = null; state.inspMap = {};
       state.meta = {
         url: state.meta.url, token: state.meta.token || '', accountText: state.meta.accountText || '',
+        accountTextSw: state.meta.accountTextSw || '',
         lastSync: '', sort: 'due', sample: false,
         plan: {}, callsHandled: {}, callHidden: {}, dueHidden: {}, infoPending: {}
       };
@@ -5403,6 +5806,7 @@
     });
 
     bindDueSwipe();
+    bindPrep();
 
     $('#btnCopyCode').addEventListener('click', copyCode);
 

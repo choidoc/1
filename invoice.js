@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
    맡는 공용 모듈 (v1.4.55 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.56(2026-12-28): 성우가스 명의 청구서 8곳 — 코드 56 최용섭,방희선 · 127 현진성 · 135 이상춘 · 144 윤광헌 · 164 김주하 · 166 김승기 · 167 우상홍 · 217 이선우(SEONGWOO_INVOICE_CODES)는 공급자를 성우가스(최봉현 · 033-342-5889 · 강원도 횡성군 둔내면 검두재길 71)로 바꿔 그리고, 계좌는 window.SWGAS_SUPPLIER.accountSw(성우가스 입금계좌 문구)를 씁니다. 성우 대납 3곳(128·168·224) · 김삼영(49) · 횡성·동원은 서원가스 명의 그대로입니다.
    v1.4.55(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 고객명에서 괄호 별칭(동 이름·설명)을 떼고 이름만 표시 — cleanBillName 결과 + ' 님'(예: '유재만(옥계리) 님' → '유재만 님', '최승순(압곡리) 님' → '최승순 님'). 괄호가 없으면 그대로, 공급받는자 칸 상호와 요금청구서는 그대로.
    v1.4.54(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 상호 '서원가스'·전화 '033) 342-2290' 두 줄을 빼고 고객명 + ' 님'(예: '소잡는날 님')을 굵게 한 줄로 표시(제목·부제와 12pt 이상 여백, 길면 글씨 축소·말줄임). 고객명이 비면 아무것도 그리지 않고 공급자 박스는 그대로.
 
@@ -44,12 +45,42 @@
     fax: '050-4328-2220'
   };
 
-  /* 입금계좌 문구는 공개 저장소에 두지 않는다 (v1.4.43).
-     앱(app.js)이 명세표를 열기 전에 window.SWGAS_SUPPLIER = { account: state.meta.accountText } 로 채워 준다.
+  /* 🏷️ 성우가스 명의로 청구서를 끊는 8곳 (v1.4.56 · 2026-12-28 사용자 지시)
+     "공급처 성우는 대납 아니면 성우가스계좌와 상호로 다바꿔야해 서원가스가청구하는게 아니야"
+     → 김삼영(49) 빼고 8곳만 성우가스 명의. 고객 객체의 supplier 필드와 무관하게 코드로 판정한다.
+     제외: 성우 대납 3곳(128 에이이티피 · 168 김재훈 · 224 물안두부) · 김삼영(49) · 횡성·동원 전부 → 서원가스 명의. */
+  var SEONGWOO_INVOICE_CODES = [56, 127, 135, 144, 164, 166, 167, 217];
+
+  /* 성우가스 공급자 정보 (공개 가능한 값만 — 계좌번호는 넣지 않는다. 계좌는 window.SWGAS_SUPPLIER.accountSw) */
+  var SW_SUPPLIER = {
+    reg: '',
+    name: '성우가스',
+    owner: '최봉현',
+    addr: '강원도 횡성군 둔내면 검두재길 71',
+    tel: '033-342-5889',
+    fax: ''
+  };
+
+  function isSeongwooInvoice(customer) {
+    var code = customer && customer.code != null ? String(customer.code).trim() : '';
+    if (!code) return false;
+    return SEONGWOO_INVOICE_CODES.indexOf(Number(code)) >= 0;
+  }
+
+  function supplierFor(customer) {
+    return isSeongwooInvoice(customer) ? SW_SUPPLIER : SUPPLIER;
+  }
+
+  /* 입금계좌 문구는 공개 저장소에 두지 않는다 (v1.4.43 · v1.4.56 성우가스 명의 고객은 accountSw).
+     앱(app.js)이 명세표를 열기 전에 window.SWGAS_SUPPLIER = { account, accountSw } 로 채워 준다.
      값이 비어 있으면 계좌 줄·입금 계좌 박스를 그리지 않는다. */
-  function accountText() {
+  function accountText(customer) {
     var s = window.SWGAS_SUPPLIER;
-    return (s && typeof s.account === 'string') ? s.account.trim() : '';
+    if (!s) return '';
+    if (isSeongwooInvoice(customer)) {
+      return typeof s.accountSw === 'string' ? s.accountSw.trim() : '';
+    }
+    return typeof s.account === 'string' ? s.account.trim() : '';
   }
 
   /* 입금계좌 문구 → { bank, num, holder, text } (v1.4.50)
@@ -396,6 +427,7 @@
       serial: serialFor(date),
       prevReplaceDate: prevReplaceDate,
       customer: {
+        code: nameOf(c.code),
         name: nameOf(c.name),
         addr: nameOf(c.address),
         tel: nameOf(String(c.phone || '').split('/')[0]),
@@ -750,7 +782,7 @@
     var navy = C.navy, tint = C.navyTint, ink = C.ink, gray = C.gray;
     var X0 = p(36), X1 = p(559.5), CW = X1 - X0;
 
-    var acct = accountText();
+    var acct = accountText(m.customer);
     /* 입금 계좌 박스가 없으면(계좌 문구 비어 있음) 그 아래 내용을 위로 당긴다 */
     var dy = acct ? 0 : -(375.25 - 254);
 
@@ -760,11 +792,13 @@
     var lift = -20;
     var custName = cleanBillName(m.customer && m.customer.name);
 
-    /* 상단 머리글 */
+    /* 상단 머리글 — 성우가스 명의 8곳은 성우가스·성우가스 전화 (v1.4.56) */
+    var sup = supplierFor(m.customer);
+    var supTelHdr = String(sup.tel || '').replace(/^(0\d{2})-(\d{3})-(\d{4})$/, '$1) $2-$3');
     txtL(g, b.monthLabel || '', X0, p(40), p(14), '700', navy);
     txtL(g, '가스사용료 청구서', X0, p(68), p(30), '800', ink);
-    txtR(g, '서원가스', p(559), p(52.5), p(16.5), '800', ink);
-    txtR(g, '033) 342-2290', p(559), p(75), p(16.8), '700', ink);
+    txtR(g, sup.name, p(559), p(52.5), p(16.5), '800', ink);
+    txtR(g, supTelHdr, p(559), p(75), p(16.8), '700', ink);
     hline(g, X0, X1, p(94.35), ink, p(2.2));
 
     /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) */
@@ -900,9 +934,13 @@
       txtR(g, '사용금액 ' + (pm.amount == null ? BLANK : money(pm.amount)) + '원', pvRight, y2, p(12.6), '700', ink);
     }
 
-    /* 하단 안내 */
+    /* 하단 안내 — 성우가스 명의 8곳은 성우가스 최봉현 · 주소만 (사업자등록번호 없이, v1.4.56) */
+    var swInv = isSeongwooInvoice(m.customer);
+    var footLine = swInv
+      ? (sup.name + ' ' + sup.owner + ' · ' + sup.addr)
+      : (sup.name + ' ' + sup.owner + ' · 사업자등록번호 ' + sup.reg + ' · ' + sup.addr);
     txtC(g, '위와 같이 당월 사용분에 대하여 고지내역을 발송하오니 확인 후 입금 부탁드립니다.', W / 2, p(691.95) + tdy, p(12.2), '400', ink);
-    txtC(g, '서원가스 최병석 · 사업자등록번호 224-17-58616 · 강원 횡성군 서원면 서원서로 10', W / 2, p(709.7) + tdy, p(12.3), '700', ink);
+    txtC(g, footLine, W / 2, p(709.7) + tdy, p(12.3), '700', ink);
 
     /* 납부 마감일 띠 */
     fillRR(g, X0, p(724.75) + tdy, CW, p(32), p(6), C.pink);
@@ -1043,9 +1081,10 @@
       reg: m.customer.reg || '', name: m.customer.name || '', owner: m.customer.owner || '',
       addr: m.customer.addr || '', tel: m.customer.tel || '', fax: m.customer.fax || ''
     });
+    var supDoc = supplierFor(m.customer);
     party(277, '공급자', {
-      reg: SUPPLIER.reg, name: SUPPLIER.name, owner: SUPPLIER.owner,
-      addr: SUPPLIER.addr, tel: SUPPLIER.tel, fax: SUPPLIER.fax
+      reg: supDoc.reg, name: supDoc.name, owner: supDoc.owner,
+      addr: supDoc.addr, tel: supDoc.tel, fax: supDoc.fax
     });
 
     /* ── 품목 내역 표 ── */
@@ -1175,7 +1214,7 @@
         txtL(g, amtTxt, sx + lw2 + gap2, cyBox, aSize, '800', accent);
       }
     } else {
-      var acct = accountText();
+      var acct = accountText(m.customer);
       if (acct) {
         fillRR(g, X0, boxY, CW, boxHpx, boxRr, tint);
         strokeRR(g, X0, boxY, CW, boxHpx, boxRr, accent, p(2));
@@ -1913,6 +1952,10 @@
 
   window.SwgasInvoice = {
     SUPPLIER: SUPPLIER,
+    SW_SUPPLIER: SW_SUPPLIER,
+    SEONGWOO_INVOICE_CODES: SEONGWOO_INVOICE_CODES,
+    isSeongwooInvoice: isSeongwooInvoice,
+    supplierFor: supplierFor,
     PRICE: PRICE,
     KINDS: KINDS,
     buildModel: buildModel,
