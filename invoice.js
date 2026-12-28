@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
    맡는 공용 모듈 (v1.4.55 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.57(2026-12-28): 고객 이름 크기·색 강조 — 요금청구서 수신자 이름(김승기 님)은 21→24pt · 굵기 900 · 남색(#0A3D91), 일반 명세표·입금영수증 오른쪽 위 고객명(유재만 님 · 소잡는날 님)은 최대 18.5→21pt · 굵기 900 · accent 색(일반 명세표 남색 #0A3D91 · 입금영수증 초록 #0B7A53). 자리·최소 12pt 여백·12pt 말줄임 규칙은 그대로.
    v1.4.56(2026-12-28): 성우가스 명의 청구서 8곳 — 코드 56 최용섭,방희선 · 127 현진성 · 135 이상춘 · 144 윤광헌 · 164 김주하 · 166 김승기 · 167 우상홍 · 217 이선우(SEONGWOO_INVOICE_CODES)는 공급자를 성우가스(최봉현 · 033-342-5889 · 강원도 횡성군 둔내면 검두재길 71)로 바꿔 그리고, 계좌는 window.SWGAS_SUPPLIER.accountSw(성우가스 입금계좌 문구)를 씁니다. 성우 대납 3곳(128·168·224) · 김삼영(49) · 횡성·동원은 서원가스 명의 그대로입니다.
    v1.4.55(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 고객명에서 괄호 별칭(동 이름·설명)을 떼고 이름만 표시 — cleanBillName 결과 + ' 님'(예: '유재만(옥계리) 님' → '유재만 님', '최승순(압곡리) 님' → '최승순 님'). 괄호가 없으면 그대로, 공급받는자 칸 상호와 요금청구서는 그대로.
    v1.4.54(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 상호 '서원가스'·전화 '033) 342-2290' 두 줄을 빼고 고객명 + ' 님'(예: '소잡는날 님')을 굵게 한 줄로 표시(제목·부제와 12pt 이상 여백, 길면 글씨 축소·말줄임). 고객명이 비면 아무것도 그리지 않고 공급자 박스는 그대로.
@@ -801,9 +802,9 @@
     txtR(g, supTelHdr, p(559), p(75), p(16.8), '700', ink);
     hline(g, X0, X1, p(94.35), ink, p(2.2));
 
-    /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) */
+    /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) · v1.4.57 크기 24pt·굵기 900·남색 */
     var nameText = custName ? custName + ' 님' : '고객 님';
-    txtL(g, nameText, p(36.5), p(124.6), p(21), '800', ink);
+    txtL(g, nameText, p(36.5), p(124.6), p(24), '900', navy);
 
     /* 정산금액 (네이비 박스) */
     fillRR(g, X0, p(167 + lift), CW, p(66.25), p(11), navy);
@@ -1017,10 +1018,11 @@
     }
     txtL(g, '(공급받는자 보관용)', tx, titleY + p(5), p(12.5), '400', gray);
 
-    /* ── 오른쪽 위: 상호·전화번호 두 줄 대신 고객명 + ' 님' (v1.4.54) ──
+    /* ── 오른쪽 위: 고객명 + ' 님' (v1.4.54) ──
        v1.4.55: 괄호 별칭(동 이름·설명)은 떼고 이름만 — 요금청구서 수신자와 같은 cleanBillName 규칙.
+       v1.4.57: 최대 21pt(18.5→21) · 굵기 900 · accent 색(일반 명세표 남색 · 입금영수증 초록).
        왼쪽 제목·배지·(공급받는자 보관용)과 최소 12pt 이상 떨어뜨리고,
-       길면 글씨를 18.5pt → 12pt까지 줄인 뒤 이름 끝을 말줄임('… 님' 꼬리는 유지)한다. */
+       길면 글씨를 21pt → 12pt까지 줄인 뒤 이름 끝을 말줄임('… 님' 꼬리는 유지)한다. */
     var custRaw = cleanBillName(m.customer && m.customer.name);
     if (custRaw) {
       var custRight = p(559);
@@ -1028,16 +1030,16 @@
       var availW = custRight - p(12) - titleRight;
       if (availW > p(12)) {
         var custText = custRaw + ' 님';
-        var custSize = fitFont(g, custText, availW, p(18.5), p(12), '800');
-        if (measure(g, custText, custSize, '800') > availW) {
+        var custSize = fitFont(g, custText, availW, p(21), p(12), '900');
+        if (measure(g, custText, custSize, '900') > availW) {
           var suffix = ' 님', ell = '…';
           custSize = p(12);
           var cut = custRaw.length;
-          while (cut > 1 && measure(g, custRaw.slice(0, cut) + ell + suffix, custSize, '800') > availW) cut--;
+          while (cut > 1 && measure(g, custRaw.slice(0, cut) + ell + suffix, custSize, '900') > availW) cut--;
           custText = custRaw.slice(0, cut) + ell + suffix;
-          if (measure(g, custText, custSize, '800') > availW) custText = ell + suffix;
+          if (measure(g, custText, custSize, '900') > availW) custText = ell + suffix;
         }
-        txtR(g, custText, custRight, titleY + p(0.5), custSize, '800', ink);
+        txtR(g, custText, custRight, titleY + p(0.5), custSize, '900', accent);
       }
     }
     hline(g, X0, X1, p(97), ink, p(2.2));

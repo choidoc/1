@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.56';
+  var VERSION = '1.4.57';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -4908,16 +4908,16 @@
      거래처 탭 버튼 → 매달 거래처 중 청구서 끊을 곳 고르기 시트 → 고른 곳 준비하기
      → 요금청구서 미리보기(캔버스) + 문자 초안(복사·공유). 저장·발송 없음, 장부·시트 무변경. */
 
-  /* 🧾 문자 초안 6줄 — TODO: 병석님이 준 6줄 원문으로 교체 (2026-12-28 뮤즈 단톡에 원문 요청, 아직 못 받음).
-     지금은 임시 문구이고, {상호} {이름} {월} {사용량} {사용금액} {전월미수} {정산금액} {마감일} {전화} 자리는
-     buildPrepDraft(c, model) 이 고객별 값으로 채운다(성우가스 명의 8곳은 상호·전화도 성우가스). 원문을 받으면 아래 6줄만 바꾸면 된다. */
+  /* 🧾 문자 초안 6줄 — 뮤즈를 통해 받은 병석님 원문 6줄(2026-12-28 21:39).
+     이름·금액·월은 넣지 않고 그대로 보내며, 마지막 줄 상호만 buildPrepDraft(c) 가
+     성우가스 명의 8곳이면 '-성우가스-', 나머지는 '-서원가스-'로 맞춘다. */
   var PREP_DRAFT = [
-    '[{상호}] {이름}님, {월} 가스요금 청구서입니다.',
-    '이번 달 사용량 {사용량}㎥ · 사용금액 {사용금액}',
-    '전월 미수금 {전월미수} · 정산금액 {정산금액}',
-    '납부 마감일은 {마감일}입니다.',
-    '문의 전화는 {상호} {전화}입니다.',
-    '감사합니다.'
+    '[가스요금 청구서]',
+    '안녕하세요. 고객님.',
+    '가스요금 청구서 입니다.',
+    '확인 부탁드립니다',
+    '감사합니다^^',
+    '-서원가스-'
   ];
 
   var prep = {
@@ -5146,29 +5146,16 @@
     return Promise.resolve(out);
   }
 
-  /* 고객별 문자 초안 — PREP_DRAFT 6줄의 {…} 자리를 채운다 */
-  function buildPrepDraft(c, model) {
-    var b = (model && model.bill) || {};
-    var name = prepCleanName(c) || '고객';
-    function won(v) { return (v === '' || v == null) ? '–' : fmtNum(v) + '원'; }
-    var usage = (b.usage === '' || b.usage == null) ? '–' : fmtNum(b.usage);
-    var map = {
-      '이름': name,
-      '월': b.monthLabel || '',
-      '사용량': usage,
-      '사용금액': b.noAmt ? '–' : won(b.usageAmount),
-      '전월미수': won(b.prevUnpaid || 0),
-      '정산금액': b.noAmt ? '–' : won(b.total),
-      '마감일': b.dueDate || '–'
-    };
+  /* 고객별 문자 초안 — PREP_DRAFT 6줄을 그대로 잇는다. 마지막 줄 상호만
+     성우가스 명의 8곳이면 '-성우가스-'로 바꾼다(이름·금액·월 없음). */
+  function buildPrepDraft(c) {
     var sup = (window.SwgasInvoice && window.SwgasInvoice.supplierFor)
       ? window.SwgasInvoice.supplierFor(c)
-      : { name: '서원가스', tel: '033-342-2290' };
-    map['상호'] = sup.name || '서원가스';
-    map['전화'] = sup.tel || '033-342-2290';
-    return PREP_DRAFT.map(function (line) {
-      return line.replace(/\{([^}]+)\}/g, function (m, k) { return map[k] != null ? map[k] : m; });
-    }).join('\n');
+      : { name: '서원가스' };
+    var brand = sup && sup.name === '성우가스' ? '성우가스' : '서원가스';
+    var lines = PREP_DRAFT.slice();
+    lines[lines.length - 1] = '-' + brand + '-';
+    return lines.join('\n');
   }
 
   function prepShow() {
@@ -5201,7 +5188,7 @@
         if (draftEl) draftEl.textContent = '청구서 미리보기를 그리지 못했습니다';
       }
       prep.model = model;
-      prep.draft = buildPrepDraft(c, model);
+      prep.draft = buildPrepDraft(c);
       if (draftEl) draftEl.textContent = prep.draft;
       prep.ready = true;
       if (invBtn) invBtn.disabled = false;
