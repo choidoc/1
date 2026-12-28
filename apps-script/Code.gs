@@ -1456,6 +1456,7 @@ function visitSuggest() {
        1) 아직 오지 않은 날(예 12-31)이면 검침일을 버린다
        2) 같은 달에 최근체크일 <= 최근검침일이면 검침일은 말일 정산일 → 실제 체크일을 쓴다 */
     var lc = c.lastCheck || '', rd = c.lastReadingDate || '';
+    if (lc === today) continue;   /* v1.4.52 — 오늘 이미 체크한 곳은 무조건 제외 */
     if (rd && rd > today) rd = '';
     if (lc && rd && lc <= rd && lc.slice(0, 7) === rd.slice(0, 7)) rd = '';
     var last = (lc && rd) ? (lc >= rd ? lc : rd) : (lc || rd);

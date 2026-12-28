@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.51';
+  var VERSION = '1.4.52';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -1872,6 +1872,8 @@
 
     // 1) 폰에 먼저 저장
     state.checks.unshift(rec);
+    /* v1.4.52 — 오늘 체크한 곳은 방문 추천에서 빠져야 하므로 캐시를 비우고 서버에서 다시 받는다 */
+    clearSuggestCache();
     c.lastCheck = date;
     if (meterRaw !== '') c.lastMeter = Number(meterRaw);
     if (reset && meterRaw !== '') { c.lastReading = Number(meterRaw); c.lastReadingDate = date; }
@@ -3759,6 +3761,27 @@
     return items;
   }
 
+  /* v1.4.52 — 오늘 체크한 거래처 코드들의 집합(정렬 문자열).
+     sync 가 시트에서 받아온 체크로 이 집합이 바뀔 때만 방문 추천 캐시를 비운다. */
+  function todayCheckKey() {
+    var t = todayISO(), m = {};
+    state.checks.forEach(function (x) {
+      if (isoFromAny(x.date) === t) m[String(x.code)] = 1;
+    });
+    return Object.keys(m).sort().join(',');
+  }
+
+  /* v1.4.52 — 방문 추천 캐시(swgas.sug.v1)와 메모리 목록을 비운다.
+     체크를 저장하거나 sync 로 오늘 체크가 새로 생기면 다음 renderVisit 의 loadSuggest(false)가
+     서버 visitSuggest 를 다시 받도록 한다. */
+  function clearSuggestCache() {
+    try { localStorage.removeItem('swgas.sug.v1'); } catch (e) {}
+    state.sug = null;
+    state.sugCounts = {};
+    state.sugAt = 0;
+    state.sugServer = false;
+  }
+
   /* 서버(Code.gs visitSuggest)가 고른 추천 — 매출만 있던 작년 거래처까지 봅니다.
      시트가 아직 1.3.3·4면 이 폰의 체크 기록만으로(위 suggestList) 보여 줍니다. */
   function readSugCache() {
@@ -3826,7 +3849,22 @@
         return false;
       });
     }
-    if (totalBefore && !items.length) {
+    /* v1.4.52 — 오늘 이미 체크한 거래처는 방문 추천에서 뺀다.
+       서버 응답·2시간 캐시(swgas.sug.v1)·로컬 suggestList() 어느 쪽 목록이든
+       화면에 그리기 전에 state.checks 의 오늘 체크(checkTodayOf)로 무조건 걸러 낸다.
+       (캐시에 남은 days·level 표기가 실제와 달라도 오늘 체크한 코드는 보이지 않는다) */
+    var afterHidden = items.length;
+    var todayLow = 0, todayYear = 0;
+    if (afterHidden) {
+      items = items.filter(function (i) {
+        if (!checkTodayOf(i.code)) return true;
+        if (i.low) todayLow++;
+        if (i.lastYear) todayYear++;
+        return false;
+      });
+    }
+    if (totalBefore && !afterHidden) {
+      /* 이번 달 숨김 때문에 모두 빠졌을 때만 복원 박스를 보여 준다 (오늘 체크로 빠진 곳은 숨김이 아니다) */
       box.hidden = false;
       box.innerHTML = '<div class="suggest-head">' +
         '<div class="suggest-title">🗓️ 방문 추천</div>' +
@@ -3843,8 +3881,8 @@
 
     if (server) {
       counts = {
-        low: Math.max(0, Number(counts.low || 0) - hiddenLow),
-        lastYear: Math.max(0, Number(counts.lastYear || 0) - hiddenYear)
+        low: Math.max(0, Number(counts.low || 0) - hiddenLow - todayLow),
+        lastYear: Math.max(0, Number(counts.lastYear || 0) - hiddenYear - todayYear)
       };
     } else {
       counts = {
@@ -4541,10 +4579,12 @@
       if (!d || !d.ok) throw new Error(isUnauthorized(d) ? UNAUTH_MSG : ((d && d.error) || '시트 응답 오류'));
       var localOnly = keepLocalOnly();
       var incoming = d.customers || [];
+      var sugKeyBefore = todayCheckKey();   /* v1.4.52 — 오늘 체크 코드 집합이 바뀔 때만 방문 추천 캐시를 비운다 */
       /* Code.gs가 공급처를 내려주면 표를 버리고 시트 값을 씀 */
       SUP_FROM_SHEET = incoming.some(function (c) { return c && c.supplier != null; });
       state.customers = visibleCustomers(incoming);
       state.checks = sortChecksDesc((d.checks || []).map(normalizeCheck).concat(localOnly));
+      if (todayCheckKey() !== sugKeyBefore) clearSuggestCache();
       state.meta.lastSync = new Date().toISOString();
       save();
       renderChips(); renderList(); renderLog(); renderVisit(); renderSettings();
