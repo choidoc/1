@@ -1,6 +1,6 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
-   맡는 공용 모듈 (v1.4.50 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·완납 표시).
+   맡는 공용 모듈 (v1.4.51 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
@@ -17,8 +17,9 @@
                     비고 줄 오른쪽 '이전 교체일 YYYY-MM-DD' 칩(직전 교체일이 있을 때만))
      · receipt   = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
                    (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
-                    하단 계좌번호 줄 절대 없음 — 그 자리에 남은 정산금액이 없으면 '정산금액 없음 (완납)',
-                    남아 있으면 '남은 정산금액 OOO원' 강조 박스)
+                    집계칸 결제금액은 일반 잉크색, 정산금액(0원·잔액) 칸은 연한 주황 바탕 + 주황 글씨(v1.4.51) ·
+                    하단 계좌번호 줄 절대 없음 — 그 자리에 남은 정산금액이 없으면 슬림한 주황 박스에 '완납'만,
+                    남아 있으면 '남은 정산금액 OOO원' 연초록 강조 박스)
 
    기본 탭: 매달(체적) 거래처 → 요금청구서 · 일반(용기 교체) 미수 거래처 → 일반 명세표 ·
             일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증
@@ -79,6 +80,7 @@
   var C = {
     navy: '#0A3D91', navyTint: '#EEF2FB',      /* 요금 청구서 · 청구서 */
     green: '#0B7A53', greenTint: '#E7F5EE',    /* 입금표 (입금 완료) */
+    orange: '#EA580C', orangeTint: '#FFF4EB',  /* 입금영수증 정산금액·완납 포인트 (v1.4.51) */
     ink: '#0F172A', gray: '#4A515A',
     line: '#D1D5DB', lineSoft: '#E5E7EB',
     pale: '#F9FAFC', paleBorder: '#D3D4D9', prevSep: '#DFE2E8',
@@ -1086,13 +1088,14 @@
       ['결제금액', money(m.paid)],
       ['정산금액', money(m.unpaid)]
     ];
-    /* 강조 칸 — 입금영수증은 결제금액 칸 초록 바탕 + 초록 글씨, 일반 명세표는 정산금액 값을 남색으로 */
+    /* 강조 칸 — 입금영수증(v1.4.51)은 정산금액(0원·잔액) 칸을 연한 주황 바탕 + 주황 글씨로 강조,
+       결제금액 칸은 일반 잉크색. 일반 명세표는 정산금액 값을 남색으로 */
     if (receipt) {
       g.save();
       rrPath(g, X0, sy, gridW, sh, p(10));
       g.clip();
-      g.fillStyle = tint;
-      g.fillRect(X0 + colW, sy + rowH2, colW, rowH2);
+      g.fillStyle = C.orangeTint;
+      g.fillRect(X0 + colW * 2, sy + rowH2, colW, rowH2);
       g.restore();
     }
     /* 칸 구분선 */
@@ -1106,7 +1109,7 @@
       var cyy = sy + Math.floor(ci / 3) * rowH2 + rowH2 / 2;
       txtL(g, cells[ci][0], cx0 + p(11), cyy, p(10.2), '400', gray);
       var col = ink;
-      if (receipt && ci === 4) col = accent;
+      if (receipt && ci === 5) col = C.orange;
       if (!receipt && ci === 5) col = accent;
       txtR(g, cells[ci][1], cx0 + colW - p(11), cyy, p(12), '800', col);
     }
@@ -1117,21 +1120,26 @@
     txtL(g, '인수자', signX + p(12), sy + p(16), p(10.2), '400', gray);
     txtR(g, '(인)', signX + signW - p(12), sy + p(64), p(10.5), '400', gray);
 
-    /* ── 하단 강조 박스 (v1.4.50) ──
+    /* ── 하단 강조 박스 (v1.4.50 · v1.4.51) ──
        · 일반 명세표: 입금계좌 — 연한 하늘색 바탕 + 네이비 테두리 박스, '입금계좌' 칩 + 계좌번호 크고 굵게
          (accountText 가 있을 때만 — 공개 저장소에 계좌번호를 두지 않는다)
-       · 입금영수증: 계좌번호는 절대 그리지 않는다 — 그 자리에 남은 정산금액이 없으면
-         '정산금액 없음 (완납)', 남아 있으면 '남은 정산금액 OOO원' 강조 박스 */
+       · 입금영수증: 계좌번호는 절대 그리지 않는다 — 남은 정산금액이 없으면 슬림한 연한 주황 박스
+         (40pt · 1.5pt 주황 테두리 · 16pt 주황 '완납'만, v1.4.51), 남아 있으면 연초록 박스 '남은 정산금액 OOO원' */
     var boxY = p(696 + extra), boxHpx = p(58), boxRr = p(11);
     var cyBox = boxY + boxHpx / 2;
     if (receipt) {
-      fillRR(g, X0, boxY, CW, boxHpx, boxRr, '#ECFDF5');
-      strokeRR(g, X0, boxY, CW, boxHpx, boxRr, accent, p(2));
       if (num(m.unpaid) <= 0) {
-        var doneTxt = '정산금액 없음 (완납)';
-        var doneSize = fitFont(g, doneTxt, CW - p(28), p(23), p(12), '800');
-        txtC(g, doneTxt, X0 + CW / 2, cyBox, doneSize, '800', accent);
+        var slimH = p(40);
+        var slimY = boxY + (boxHpx - slimH) / 2;
+        var slimCy = slimY + slimH / 2;
+        fillRR(g, X0, slimY, CW, slimH, p(10), C.orangeTint);
+        strokeRR(g, X0, slimY, CW, slimH, p(10), C.orange, p(1.5));
+        var doneTxt = '완납';
+        var doneSize = fitFont(g, doneTxt, CW - p(28), p(16), p(12), '800');
+        txtC(g, doneTxt, X0 + CW / 2, slimCy, doneSize, '800', C.orange);
       } else {
+        fillRR(g, X0, boxY, CW, boxHpx, boxRr, '#ECFDF5');
+        strokeRR(g, X0, boxY, CW, boxHpx, boxRr, accent, p(2));
         var lblTxt = '남은 정산금액';
         var amtTxt = money(m.unpaid) + '원';
         var lSize = p(17);
