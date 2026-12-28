@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.52';
+  var VERSION = '1.4.53';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -317,8 +317,28 @@
 
   function isHandledCall(x) { return !!(state.meta.callsHandled && state.meta.callsHandled[callKey(x)]); }
 
-  /* 앱에서 지운 전화 기록 — 시트에는 그대로 있고 이 폰에서만 숨깁니다 */
-  function isHiddenCall(x) { return !!(state.meta.callHidden && state.meta.callHidden[callKey(x)]); }
+  /* 📞 v1.4.53 — 통화 기록에서 자동으로 빼는 번호 (2026-12-28 사장님 지시)
+     고기나게(199 · 집) · 서원산장식당(11 · 부모님 댁) · 동원에너지 충전소 2곳 · 가스안전공사 · 성우가스 기사(010-8072-2800) · 070 인터넷전화 */
+  var CALL_MUTE_CODES = { '199': 1, '11': 1 };
+  var CALL_MUTE_NUMBERS = { '01048001341': 1, '01093013642': 1, '01059502349': 1, '01064171066': 1, '01050918712': 1, '01082086534': 1, '01080722800': 1 };
+  var CALL_MUTE_NAME = /고기나게|서원산장|충전소|동원에너지|안전공사|성우가스/;
+  function isMutedCall(x) {
+    if (!x) return false;
+    var code = String(x.code || '').trim();
+    if (code && CALL_MUTE_CODES[code]) return true;
+    var d = digits(x.number || '');
+    if (d && CALL_MUTE_NUMBERS[d]) return true;
+    /* 시트에서 앞자리 0이 빠진 070 번호(예: 7077381530)도 함께 거른다 */
+    if (d && ((d.indexOf('070') === 0 && (d.length === 10 || d.length === 11)) || (d.indexOf('70') === 0 && d.length === 10))) return true;
+    var nm = String(x.name || '') + ' ' + String(x.customerName || '');
+    if (CALL_MUTE_NAME.test(nm)) return true;
+    return false;
+  }
+
+  /* 앱에서 지운 전화 기록 — 시트에는 그대로 있고 이 폰에서만 숨깁니다.
+     v1.4.53부터는 isMutedCall(자동 제외 규칙)에 걸리는 번호도 여기서 함께 숨김 처리해
+     화면·배지·숫자(안 처리·오늘 통화) 모두에서 빠집니다. */
+  function isHiddenCall(x) { return isMutedCall(x) || !!(state.meta.callHidden && state.meta.callHidden[callKey(x)]); }
 
   function pruneCallHidden() {
     if (!state.meta.callHidden || typeof state.meta.callHidden !== 'object') return;
