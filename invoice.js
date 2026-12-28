@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
-   맡는 공용 모듈 (v1.4.51 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   맡는 공용 모듈 (v1.4.54 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.54(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 상호 '서원가스'·전화 '033) 342-2290' 두 줄을 빼고 고객명 + ' 님'(예: '소잡는날 님')을 굵게 한 줄로 표시(제목·부제와 12pt 이상 여백, 길면 글씨 축소·말줄임). 고객명이 비면 아무것도 그리지 않고 공급자 박스는 그대로.
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
@@ -977,8 +978,28 @@
     }
     txtL(g, '(공급받는자 보관용)', tx, titleY + p(5), p(12.5), '400', gray);
 
-    txtR(g, '서원가스', p(559), p(61.5), p(16.5), '800', ink);
-    txtR(g, '033) 342-2290', p(559), p(80.5), p(14.5), '700', ink);
+    /* ── 오른쪽 위: 상호·전화번호 두 줄 대신 고객명 + ' 님' (v1.4.54) ──
+       왼쪽 제목·배지·(공급받는자 보관용)과 최소 12pt 이상 떨어뜨리고,
+       길면 글씨를 18.5pt → 12pt까지 줄인 뒤 이름 끝을 말줄임('… 님' 꼬리는 유지)한다. */
+    var custRaw = String((m.customer && m.customer.name) || '').trim();
+    if (custRaw) {
+      var custRight = p(559);
+      var titleRight = tx + measure(g, '(공급받는자 보관용)', p(12.5), '400');
+      var availW = custRight - p(12) - titleRight;
+      if (availW > p(12)) {
+        var custText = custRaw + ' 님';
+        var custSize = fitFont(g, custText, availW, p(18.5), p(12), '800');
+        if (measure(g, custText, custSize, '800') > availW) {
+          var suffix = ' 님', ell = '…';
+          custSize = p(12);
+          var cut = custRaw.length;
+          while (cut > 1 && measure(g, custRaw.slice(0, cut) + ell + suffix, custSize, '800') > availW) cut--;
+          custText = custRaw.slice(0, cut) + ell + suffix;
+          if (measure(g, custText, custSize, '800') > availW) custText = ell + suffix;
+        }
+        txtR(g, custText, custRight, titleY + p(0.5), custSize, '800', ink);
+      }
+    }
     hline(g, X0, X1, p(97), ink, p(2.2));
 
     /* ── 맨 위 큰 박스: 입금영수증은 '결제금액'(받은 금액), 일반 명세표는 '정산금액' ── */
