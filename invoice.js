@@ -1,6 +1,6 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
-   맡는 공용 모듈 (v1.4.49 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만).
+   맡는 공용 모듈 (v1.4.50 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·완납 표시).
 
    웹앱(seowon-gas-app)과 피클 미니앱(seowon-gas-miniapp)이 같은 파일을 씁니다.
 
@@ -12,10 +12,13 @@
                     기본료·연체료 없음 · 납부 마감일 띠)
      · statement = 일반 명세표 — templates/서원가스_거래명세표/ 청구서 디자인(남색 #0A3D91)
                    (문서 제목 '거래명세표' · 공급받는자/공급자 · 품목 내역 표(동별로 품목 줄을
-                    나눠 추가·수정·삭제) · 2×3 집계 · 정산금액 · 인수자 (인) · 아래 계좌 줄)
+                    나눠 추가·수정·삭제) · 2×3 집계 · 정산금액 · 인수자 (인) ·
+                    하단 입금계좌 강조 박스(연한 하늘색 바탕 + 네이비 테두리 · 계좌번호 큰 글씨) ·
+                    비고 줄 오른쪽 '이전 교체일 YYYY-MM-DD' 칩(직전 교체일이 있을 때만))
      · receipt   = 입금영수증 — templates/서원가스_거래명세표/ 완납(초록 #0B7A53) 양식
                    (문서 제목 '입금영수증' · '입금 완료'/'일부 입금' 배지 · 결제금액 ·
-                    하단 계좌번호 줄 절대 없음)
+                    하단 계좌번호 줄 절대 없음 — 그 자리에 남은 정산금액이 없으면 '정산금액 없음 (완납)',
+                    남아 있으면 '남은 정산금액 OOO원' 강조 박스)
 
    기본 탭: 매달(체적) 거래처 → 요금청구서 · 일반(용기 교체) 미수 거래처 → 일반 명세표 ·
             일반 거래처 완납(미수 0, 결제금액 > 0) → 입금영수증
@@ -44,6 +47,27 @@
   function accountText() {
     var s = window.SWGAS_SUPPLIER;
     return (s && typeof s.account === 'string') ? s.account.trim() : '';
+  }
+
+  /* 입금계좌 문구 → { bank, num, holder, text } (v1.4.50)
+     예: '입금계좌 : 농협 000-00-000000 서원가스 최병석' → 은행 '농협' · 계좌번호 '000-00-000000' · 예금주 '서원가스 최병석'.
+     숫자 6자리 이상인 토큰(숫자·하이픈)을 계좌번호로 보고 앞은 은행, 뒤는 예금주로 나눈다.
+     그런 토큰이 없으면 num 은 비고, 전체 문구(text)를 한 덩어리로 크게 그린다. */
+  function splitAccount(acct) {
+    var t = String(acct == null ? '' : acct).trim().replace(/^입금\s*계좌\s*[:：]?\s*/, '');
+    var toks = t.split(/\s+/).filter(function (x) { return !!x; });
+    var idx = -1;
+    for (var i = 0; i < toks.length; i++) {
+      var d = toks[i].replace(/[^0-9]/g, '');
+      if (d.length >= 6 && /^[0-9][0-9-]*$/.test(toks[i])) { idx = i; break; }
+    }
+    if (idx < 0) return { bank: '', num: '', holder: '', text: t };
+    return {
+      bank: toks.slice(0, idx).join(' '),
+      num: toks[idx],
+      holder: toks.slice(idx + 1).join(' '),
+      text: t
+    };
   }
 
   /* 용기 규격별 기본 단가 (2026-12 기준) */
@@ -347,9 +371,26 @@
       unpaid = unpaidNow;
     }
 
+    /* 직전 교체일 (v1.4.50) — 현재 거래일보다 이전인 가장 최근 매출(교체) 날짜.
+       매출 기록이 없으면 '교체'가 적힌 방문·체크 기록 날짜를 본다. 없으면 빈 값 → 일반 명세표에 표시하지 않는다. */
+    var prevReplaceDate = '';
+    sales.forEach(function (t) {
+      var d = cleanDate(t.date);
+      if (d && d < date && (!prevReplaceDate || d > prevReplaceDate)) prevReplaceDate = d;
+    });
+    if (!prevReplaceDate) {
+      cks.forEach(function (x) {
+        var d = cleanDate(x && x.date);
+        if (!d || d >= date) return;
+        var s = String((x.memo || '') + ' ' + (x.vessel || ''));
+        if (s.indexOf('교체') >= 0 && (!prevReplaceDate || d > prevReplaceDate)) prevReplaceDate = d;
+      });
+    }
+
     var m = {
       date: date,
       serial: serialFor(date),
+      prevReplaceDate: prevReplaceDate,
       customer: {
         name: nameOf(c.name),
         addr: nameOf(c.address),
@@ -885,7 +926,6 @@
     var nrow = Math.max(4, items.length);
     var extra = Math.max(0, nrow - 4) * 32;     /* pt */
 
-    var acctY = 744 + extra;
     var cutY = 780 + extra;
     var Hpt = Math.max(842.25, cutY + 62);
     var W = PAGE_W;
@@ -1019,10 +1059,17 @@
     var itemsBottom = rowTop + nrow * rowH;
     hline(g, X0, X1, itemsBottom, ink, p(1.25));
 
-    /* 비고 한 줄 (있으면) */
+    /* 비고 한 줄 (있으면) + 오른쪽 '이전 교체일' 칩 (일반 명세표 · 직전 교체일이 있을 때만, v1.4.50) */
+    var prevTxt = (!receipt && m.prevReplaceDate) ? ('이전 교체일 ' + m.prevReplaceDate) : '';
+    var prevW = prevTxt ? (measure(g, prevTxt, p(10.8), '700') + p(16)) : 0;
     if (m.note) {
-      var nsize2 = fitFont(g, m.note, CW, p(10.8), p(8), '400');
-      txtL(g, m.note, X0, p(560 + extra + 5), nsize2, '400', gray);
+      var nsize2 = fitFont(g, m.note, CW - (prevW ? prevW + p(10) : 0), p(10.8), p(8), '400');
+      txtL(g, m.note, X0, p(560 + extra + 7.5), nsize2, '400', gray);
+    }
+    if (prevTxt) {
+      var pvH = p(15), pvY = p(560 + extra), pvX = X1 - prevW;
+      fillRR(g, pvX, pvY, prevW, pvH, pvH / 2, tint);
+      txtC(g, prevTxt, pvX + prevW / 2, pvY + pvH / 2, p(10.8), '700', accent);
     }
 
     /* ── 집계 2×3 + 인수자 ── */
@@ -1070,13 +1117,59 @@
     txtL(g, '인수자', signX + p(12), sy + p(16), p(10.2), '400', gray);
     txtR(g, '(인)', signX + signW - p(12), sy + p(64), p(10.5), '400', gray);
 
-    /* ── 하단: 입금계좌 줄(일반 명세표만 · accountText 가 있을 때만) + 절취 점선 ──
-       입금영수증은 accountText 가 있어도 계좌번호를 절대 그리지 않는다. */
-    if (!receipt) {
+    /* ── 하단 강조 박스 (v1.4.50) ──
+       · 일반 명세표: 입금계좌 — 연한 하늘색 바탕 + 네이비 테두리 박스, '입금계좌' 칩 + 계좌번호 크고 굵게
+         (accountText 가 있을 때만 — 공개 저장소에 계좌번호를 두지 않는다)
+       · 입금영수증: 계좌번호는 절대 그리지 않는다 — 그 자리에 남은 정산금액이 없으면
+         '정산금액 없음 (완납)', 남아 있으면 '남은 정산금액 OOO원' 강조 박스 */
+    var boxY = p(696 + extra), boxHpx = p(58), boxRr = p(11);
+    var cyBox = boxY + boxHpx / 2;
+    if (receipt) {
+      fillRR(g, X0, boxY, CW, boxHpx, boxRr, '#ECFDF5');
+      strokeRR(g, X0, boxY, CW, boxHpx, boxRr, accent, p(2));
+      if (num(m.unpaid) <= 0) {
+        var doneTxt = '정산금액 없음 (완납)';
+        var doneSize = fitFont(g, doneTxt, CW - p(28), p(23), p(12), '800');
+        txtC(g, doneTxt, X0 + CW / 2, cyBox, doneSize, '800', accent);
+      } else {
+        var lblTxt = '남은 정산금액';
+        var amtTxt = money(m.unpaid) + '원';
+        var lSize = p(17);
+        var aSize = fitFont(g, amtTxt, CW - p(190), p(25), p(13), '800');
+        var lw2 = measure(g, lblTxt, lSize, '700');
+        var aw2 = measure(g, amtTxt, aSize, '800');
+        var gap2 = p(10);
+        var sx = X0 + (CW - (lw2 + gap2 + aw2)) / 2;
+        txtL(g, lblTxt, sx, cyBox + p(1.5), lSize, '700', ink);
+        txtL(g, amtTxt, sx + lw2 + gap2, cyBox, aSize, '800', accent);
+      }
+    } else {
       var acct = accountText();
       if (acct) {
-        var asz = fitFont(g, acct, CW, p(12.5), p(9), '700');
-        txtL(g, acct, X0, p(acctY + 6), asz, '700', ink);
+        fillRR(g, X0, boxY, CW, boxHpx, boxRr, tint);
+        strokeRR(g, X0, boxY, CW, boxHpx, boxRr, accent, p(2));
+        /* 왼쪽 '입금계좌' 칩 (네이비 바탕 + 흰 글씨) */
+        var chipTxt = '입금계좌';
+        var chipW = measure(g, chipTxt, p(12.5), '700') + p(24);
+        var chipH = p(28);
+        var chipX = X0 + p(12);
+        fillRR(g, chipX, cyBox - chipH / 2, chipW, chipH, p(8), accent);
+        txtC(g, chipTxt, chipX + chipW / 2, cyBox, p(12.5), '700', '#ffffff');
+        var parts = splitAccount(acct);
+        var tx0 = chipX + chipW + p(11);
+        var avail = X1 - p(14) - tx0;
+        if (parts.num) {
+          var bankW = parts.bank ? measure(g, parts.bank, p(15.5), '700') + p(8) : 0;
+          var holdW = parts.holder ? measure(g, parts.holder, p(12.5), '700') + p(10) : 0;
+          var nSize = fitFont(g, parts.num, Math.max(p(80), avail - bankW - holdW), p(25), p(12), '800');
+          var nx = tx0;
+          if (parts.bank) { txtL(g, parts.bank, nx, cyBox + p(1.5), p(15.5), '700', accent); nx += bankW; }
+          txtL(g, parts.num, nx, cyBox, nSize, '800', accent); nx += measure(g, parts.num, nSize, '800');
+          if (parts.holder) txtL(g, parts.holder, nx + p(10), cyBox + p(1), p(12.5), '700', gray);
+        } else {
+          var pSize = fitFont(g, parts.text, avail, p(22), p(11), '800');
+          txtL(g, parts.text, tx0, cyBox, pSize, '800', accent);
+        }
       }
     }
 
