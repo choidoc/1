@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
    맡는 공용 모듈 (v1.4.55 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.58(2026-12-28): 요금청구서 수신자 이름을 시안 A 연한 남색 칩(#EEF2FB 바탕 · #0A3D91 1.5pt 테두리(경로 0.75pt 안쪽) · 모서리 8pt · 높이 40pt, y 101.2~141.2pt · 폭 글씨 폭 + 좌우 14pt, x 36.5pt)으로 감싸고, 이름 글씨는 시안 A 남색보다 진한 남색(#061A44) 24pt · 굵기 900(긴 이름은 24→14pt 축소 뒤 … 님 말줄임, 칩 폭도 줄어든 글씨 폭 + 28pt, 칩 최대폭 522.5pt). 입금영수증(drawDoc receipt=true) 오른쪽 위 고객명도 같은 문법의 연한 초록 칩(#E7F5EE 바탕 · #0B7A53 1.5pt 테두리 · 모서리 8pt · 높이 34pt = 21pt+13pt · 폭 글씨 폭 + 좌우 12pt, 오른쪽 끝 559pt) + 진한 초록 글씨(#053D2A) 21pt · 굵기 900(긴 이름은 21→12pt 축소 뒤 … 님 말줄임, 칩 폭도 글씨 폭 + 24pt). 일반 명세표(receipt=false) 오른쪽 위 고객명은 accent(남색) 대신 잉크색(C.ink #0F172A) 21pt · 굵기 900 — 칩 없이 검은 글씨.
    v1.4.57(2026-12-28): 고객 이름 크기·색 강조 — 요금청구서 수신자 이름(김승기 님)은 21→24pt · 굵기 900 · 남색(#0A3D91), 일반 명세표·입금영수증 오른쪽 위 고객명(유재만 님 · 소잡는날 님)은 최대 18.5→21pt · 굵기 900 · accent 색(일반 명세표 남색 #0A3D91 · 입금영수증 초록 #0B7A53). 자리·최소 12pt 여백·12pt 말줄임 규칙은 그대로.
    v1.4.56(2026-12-28): 성우가스 명의 청구서 8곳 — 코드 56 최용섭,방희선 · 127 현진성 · 135 이상춘 · 144 윤광헌 · 164 김주하 · 166 김승기 · 167 우상홍 · 217 이선우(SEONGWOO_INVOICE_CODES)는 공급자를 성우가스(최봉현 · 033-342-5889 · 강원도 횡성군 둔내면 검두재길 71)로 바꿔 그리고, 계좌는 window.SWGAS_SUPPLIER.accountSw(성우가스 입금계좌 문구)를 씁니다. 성우 대납 3곳(128·168·224) · 김삼영(49) · 횡성·동원은 서원가스 명의 그대로입니다.
    v1.4.55(2026-12-28): 일반 명세표·입금영수증 오른쪽 위 고객명에서 괄호 별칭(동 이름·설명)을 떼고 이름만 표시 — cleanBillName 결과 + ' 님'(예: '유재만(옥계리) 님' → '유재만 님', '최승순(압곡리) 님' → '최승순 님'). 괄호가 없으면 그대로, 공급받는자 칸 상호와 요금청구서는 그대로.
@@ -113,7 +114,9 @@
   /* 새 디자인 언어 색 (2026-12-27 통일) */
   var C = {
     navy: '#0A3D91', navyTint: '#EEF2FB',      /* 요금 청구서 · 청구서 */
+    navyDeep: '#061A44',                       /* v1.4.58 요금청구서 수신자 이름 글씨 — 시안 A 남색보다 진한 남색 */
     green: '#0B7A53', greenTint: '#E7F5EE',    /* 입금표 (입금 완료) */
+    greenDeep: '#053D2A',                      /* v1.4.58 입금영수증 오른쪽 위 이름 글씨 — 초록 테두리보다 진한 초록 */
     orange: '#EA580C', orangeTint: '#FFF4EB',  /* 입금영수증 정산금액·완납 포인트 (v1.4.51) */
     ink: '#0F172A', gray: '#4A515A',
     line: '#D1D5DB', lineSoft: '#E5E7EB',
@@ -760,6 +763,38 @@
     }
   }
 
+  /* ── 요금청구서 수신자 이름 — 시안 A 연한 남색 칩 (v1.4.58 · 2026-12-28 사용자 선택)
+     "A로 하는데 이름색을 진하게 해줘봐" → 시안 A 칩(#EEF2FB 바탕 · #0A3D91 1.5pt 테두리 · 모서리 8pt ·
+     높이 40pt, y 101.2~141.2pt, 폭 글씨 폭 + 좌우 14pt)에 이름 글씨만 진한 남색(#061A44) 24pt · 굵기 900.
+     자리: 위 머리줄(94.35pt, 두께 2.2pt → 아래 95.45pt)와 정산금액 네이비 박스(147pt) 사이 중심 121.2pt.
+     긴 이름: 왼쪽 36.5pt ~ 오른쪽 559pt 안에 들어오게 24pt→14pt까지 0.5pt씩 축소, 그래도 넘치면 말줄임(… 님 유지).
+     칩 폭 = 글씨 실제 폭 + 28pt(최대 522.5pt), 칩 높이 = 글씨 크기 + 16pt(24pt면 40pt). */
+  function drawBillName(g, text, navy, tint, nameColor) {
+    var shown = String(text);
+    var LEFT = p(36.5), RIGHT = p(559), cy = p(121.2);
+    var PADX = p(14), PADY = p(8);
+    var maxW = RIGHT - LEFT - PADX * 2;
+
+    var size = fitFont(g, shown, maxW, p(24), p(14), '900');
+    if (measure(g, shown, size, '900') > maxW) {
+      var suffix = ' 님';
+      var hasSuffix = shown.length > suffix.length && shown.slice(-suffix.length) === suffix;
+      var base = hasSuffix ? shown.slice(0, -suffix.length) : shown;
+      while (base.length > 1 && measure(g, base + '…' + (hasSuffix ? suffix : ''), size, '900') > maxW) {
+        base = base.slice(0, -1);
+      }
+      shown = base + '…' + (hasSuffix ? suffix : '');
+    }
+    var tw = measure(g, shown, size, '900');
+    var bw = tw + PADX * 2, bh = size + PADY * 2;
+    var bx = LEFT, by = cy - bh / 2;
+    /* 테두리 1.5pt는 경로 안쪽으로 0.75pt씩 → 바깥 가장자리가 정확히 bx~bx+bw에 오게 경로를 안쪽으로 넣는다 */
+    var ilw = p(1.5), in0 = p(0.75);
+    fillRR(g, bx + in0, by + in0, bw - ilw, bh - ilw, p(7.25), tint);
+    strokeRR(g, bx + in0, by + in0, bw - ilw, bh - ilw, p(7.25), navy, ilw);
+    txtL(g, shown, bx + PADX, cy, size, '900', nameColor);
+  }
+
   /* ── ① 요금 청구서 (가스사용료 청구서) 그리기 ─────────────────── */
   function drawBill(cv, m, opt) {
     opt = opt || {};
@@ -802,9 +837,9 @@
     txtR(g, supTelHdr, p(559), p(75), p(16.8), '700', ink);
     hline(g, X0, X1, p(94.35), ink, p(2.2));
 
-    /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) · v1.4.57 크기 24pt·굵기 900·남색 */
+    /* 수신자 — 이름만 (주소 줄·(저압) 표시 없음, 2026-12-28) · v1.4.58 시안 A 연한 남색 칩 + 진한 남색 글씨 */
     var nameText = custName ? custName + ' 님' : '고객 님';
-    txtL(g, nameText, p(36.5), p(124.6), p(24), '900', navy);
+    drawBillName(g, nameText, navy, tint, C.navyDeep);
 
     /* 정산금액 (네이비 박스) */
     fillRR(g, X0, p(167 + lift), CW, p(66.25), p(11), navy);
@@ -1021,13 +1056,18 @@
     /* ── 오른쪽 위: 고객명 + ' 님' (v1.4.54) ──
        v1.4.55: 괄호 별칭(동 이름·설명)은 떼고 이름만 — 요금청구서 수신자와 같은 cleanBillName 규칙.
        v1.4.57: 최대 21pt(18.5→21) · 굵기 900 · accent 색(일반 명세표 남색 · 입금영수증 초록).
-       왼쪽 제목·배지·(공급받는자 보관용)과 최소 12pt 이상 떨어뜨리고,
-       길면 글씨를 21pt → 12pt까지 줄인 뒤 이름 끝을 말줄임('… 님' 꼬리는 유지)한다. */
+       v1.4.58: 일반 명세표(receipt=false)는 검은 잉크색(C.ink #0F172A) 21pt·900 글씨만(칩 없음).
+                입금영수증(receipt=true)은 요금청구서와 같은 문법의 초록 칩 — 바탕 연한 초록 C.greenTint(#E7F5EE),
+                테두리 #0B7A53 1.5pt(경로 0.75pt 안쪽) · 모서리 8pt · 높이 글씨 크기 + 13pt(21pt면 34pt) ·
+                폭 글씨 폭 + 좌우 12pt, 오른쪽 끝 559pt 정렬, 글씨는 진한 초록 C.greenDeep(#053D2A) 21pt·900.
+       왼쪽 제목·배지·(공급받는자 보관용)과 최소 12pt 이상 떨어뜨리고(칩 왼쪽 경계도 제목 오른쪽 + 12pt 이상),
+       길면 글씨를 21pt → 12pt까지 줄인 뒤 이름 끝을 말줄임('… 님' 꼬리는 유지)한다. 칩 폭도 줄어든 글씨 폭 + 24pt. */
     var custRaw = cleanBillName(m.customer && m.customer.name);
     if (custRaw) {
       var custRight = p(559);
       var titleRight = tx + measure(g, '(공급받는자 보관용)', p(12.5), '400');
-      var availW = custRight - p(12) - titleRight;
+      var custPADX = receipt ? p(12) : 0;
+      var availW = custRight - p(12) - titleRight - custPADX * 2;
       if (availW > p(12)) {
         var custText = custRaw + ' 님';
         var custSize = fitFont(g, custText, availW, p(21), p(12), '900');
@@ -1039,7 +1079,20 @@
           custText = custRaw.slice(0, cut) + ell + suffix;
           if (measure(g, custText, custSize, '900') > availW) custText = ell + suffix;
         }
-        txtR(g, custText, custRight, titleY + p(0.5), custSize, '900', accent);
+        var custCY = titleY + p(0.5);
+        if (receipt) {
+          var custW = measure(g, custText, custSize, '900');
+          var custPADY = p(6.5);
+          var cbw = custW + custPADX * 2, cbh = custSize + custPADY * 2;
+          var cbx = custRight - cbw, cby = custCY - cbh / 2;
+          /* 테두리 1.5pt는 경로 안쪽으로 0.75pt씩 → 바깥 가장자리가 정확히 cbx~custRight에 오게 경로를 안쪽으로 넣는다 */
+          var cilw = p(1.5), cin0 = p(0.75);
+          fillRR(g, cbx + cin0, cby + cin0, cbw - cilw, cbh - cilw, p(7.25), C.greenTint);
+          strokeRR(g, cbx + cin0, cby + cin0, cbw - cilw, cbh - cilw, p(7.25), C.green, cilw);
+          txtR(g, custText, custRight - custPADX, custCY, custSize, '900', C.greenDeep);
+        } else {
+          txtR(g, custText, custRight, custCY, custSize, '900', ink);
+        }
       }
     }
     hline(g, X0, X1, p(97), ink, p(2.2));
