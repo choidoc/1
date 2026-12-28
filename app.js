@@ -9,7 +9,7 @@
   var KEY = 'swgas.v1';
   var PAGE = 25;
   var DUE_DAYS = 30;            // 이 일수가 지나면 '방문 추천'
-  var VERSION = '1.4.58';
+  var VERSION = '1.4.59';
 
   /* 매달 거래처 68곳 고정 순서 — 2026-12-05 종이 검침표 사진(1000020954) 순서
      사진 왼쪽 열 1~34 → 오른쪽 열 35~65 → 삼공밥상·송림식당 맨 마지막 → 사진에 없는 물안두부 */
@@ -5147,12 +5147,18 @@
   }
 
   /* 고객별 문자 초안 — PREP_DRAFT 6줄을 그대로 잇는다. 마지막 줄 상호만
-     성우가스 명의 8곳이면 '-성우가스-'로 바꾼다(이름·금액·월 없음). */
+     성우가스 명의 8곳이면 '-성우가스-'로 바꾼다(이름·금액·월 없음).
+     v1.4.59: 공급자 상호가 '횡성성우가스'로 바뀌어 이름 비교 대신 코드(isSeongwooInvoice)로 판정한다. */
   function buildPrepDraft(c) {
-    var sup = (window.SwgasInvoice && window.SwgasInvoice.supplierFor)
-      ? window.SwgasInvoice.supplierFor(c)
-      : { name: '서원가스' };
-    var brand = sup && sup.name === '성우가스' ? '성우가스' : '서원가스';
+    var inv = window.SwgasInvoice;
+    var isSw = false;
+    if (inv && typeof inv.isSeongwooInvoice === 'function') {
+      isSw = inv.isSeongwooInvoice(c);
+    } else if (inv && inv.supplierFor) {
+      var sup = inv.supplierFor(c);
+      isSw = !!(sup && sup.name && sup.name.indexOf('성우가스') >= 0);
+    }
+    var brand = isSw ? '성우가스' : '서원가스';
     var lines = PREP_DRAFT.slice();
     lines[lines.length - 1] = '-' + brand + '-';
     return lines.join('\n');
