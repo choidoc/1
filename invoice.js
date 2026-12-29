@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
    맡는 공용 모듈 (v1.4.55 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.60(2026-12-29): 요금청구서 전월 사용량 띠(2줄·1줄 모두)의 검침 숫자 옆에 검침 날짜를 작은 회색 괄호로 붙입니다(시안 A — '검침 2,404 (10/31) → 2,440 (11/30)'). 날짜는 체크 기록에서 같은 지침을 찍은 날을 먼저 찾고, 없으면 장부 매출일(시작 검침은 그 시작값으로 끝난 이전 매출의 날짜)을 씁니다. 날짜가 없으면 종전처럼 숫자만 그립니다.
    v1.4.59(2026-12-28): 성우가스 명의 8곳(SEONGWOO_INVOICE_CODES) 공급자 정보를 사업자등록증에 맞게 바꿨습니다 — 상호 '성우가스' → '횡성성우가스', 등록번호 '' → '579-09-03388', 주소 '강원도 횡성군 둔내면 검두재길 71' → '강원특별자치도 횡성군 둔내면 검두재길 71' (대표 최봉현 · 전화 033-342-5889 · 팩스 없음 그대로). 요금청구서(drawBill) 상단 우측 상호·하단 푸터와 일반 명세표·입금영수증(drawDoc) 공급자 박스에 새 값이 들어가고, 길어진 상호·주소도 기본 글씨 크기 그대로 칸 안에 줄바꿈·겹침·넘침 없이 들어갑니다(공급자 박스 값은 field()의 fitFont로 칸 폭에 맞춤). 문자 초안 끝줄 '-성우가스-'는 그대로입니다.
    v1.4.58(2026-12-28): 요금청구서 수신자 이름을 시안 A 연한 남색 칩(#EEF2FB 바탕 · #0A3D91 1.5pt 테두리(경로 0.75pt 안쪽) · 모서리 8pt · 높이 40pt, y 101.2~141.2pt · 폭 글씨 폭 + 좌우 14pt, x 36.5pt)으로 감싸고, 이름 글씨는 시안 A 남색보다 진한 남색(#061A44) 24pt · 굵기 900(긴 이름은 24→14pt 축소 뒤 … 님 말줄임, 칩 폭도 줄어든 글씨 폭 + 28pt, 칩 최대폭 522.5pt). 입금영수증(drawDoc receipt=true) 오른쪽 위 고객명도 같은 문법의 연한 초록 칩(#E7F5EE 바탕 · #0B7A53 1.5pt 테두리 · 모서리 8pt · 높이 34pt = 21pt+13pt · 폭 글씨 폭 + 좌우 12pt, 오른쪽 끝 559pt) + 진한 초록 글씨(#053D2A) 21pt · 굵기 900(긴 이름은 21→12pt 축소 뒤 … 님 말줄임, 칩 폭도 글씨 폭 + 24pt). 일반 명세표(receipt=false) 오른쪽 위 고객명은 accent(남색) 대신 잉크색(C.ink #0F172A) 21pt · 굵기 900 — 칩 없이 검은 글씨.
    v1.4.57(2026-12-28): 고객 이름 크기·색 강조 — 요금청구서 수신자 이름(김승기 님)은 21→24pt · 굵기 900 · 남색(#0A3D91), 일반 명세표·입금영수증 오른쪽 위 고객명(유재만 님 · 소잡는날 님)은 최대 18.5→21pt · 굵기 900 · accent 색(일반 명세표 남색 #0A3D91 · 입금영수증 초록 #0B7A53). 자리·최소 12pt 여백·12pt 말줄임 규칙은 그대로.
@@ -312,6 +313,13 @@
     return q.m + '월 ' + q.d + '일';
   }
 
+  /* '2026-11-30' → '11/30' (전월 사용량 띠 검침일 표기) */
+  function fmtShortDate(iso) {
+    var q = ymdParts(iso);
+    if (!q) return '';
+    return q.m + '/' + q.d;
+  }
+
   /* '2027-01-31' → '2027년 1월 31일(일)' */
   var WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
   function fmtBillDate(v) {
@@ -546,6 +554,32 @@
       pm.amount = nz(prevVol.amount);
       if (pm.amount == null && pm.usage != null && pm.price != null) pm.amount = Math.round(pm.usage * pm.price);
       if (pm.amount != null && pm.usage && !(pm.price > 0)) pm.price = Math.round(pm.amount / pm.usage);
+    }
+    /* 전월 띠 검침일 (v1.4.60) — 전월 검침 start·end 를 찍은 날.
+       체크 기록(같은 지침)을 우선하고, 없으면 장부 매출일을 쓴다. */
+    pm.startDate = '';
+    pm.endDate = '';
+    if (pm.end != null) {
+      for (var de = 0; de < meterChecks.length; de++) {
+        var decd = cleanDate(meterChecks[de].date);
+        if (!decd || (curDate && decd >= curDate)) continue;
+        if (nz(meterChecks[de].meter) === pm.end) { pm.endDate = decd; break; }
+      }
+      if (!pm.endDate && prevVol) pm.endDate = cleanDate(prevVol.date) || '';
+    }
+    if (pm.start != null) {
+      for (var ds = 0; ds < meterChecks.length; ds++) {
+        var dscd = cleanDate(meterChecks[ds].date);
+        if (!dscd || (pm.endDate && dscd >= pm.endDate)) continue;
+        if (nz(meterChecks[ds].meter) === pm.start) { pm.startDate = dscd; break; }
+      }
+      if (!pm.startDate) {
+        for (var vs = 0; vs < volSales.length; vs++) {
+          if (prevVol && volSales[vs] === prevVol) continue;
+          var vsr = parseRange(volSales[vs].memo);
+          if (vsr && vsr.b === pm.start) { pm.startDate = cleanDate(volSales[vs].date) || ''; break; }
+        }
+      }
     }
 
     /* 월 표기 — 금월 검침일의 달 (예: 2026-12-27 → 2026년 12월분) */
@@ -943,9 +977,23 @@
       var sTxt = pm.start == null ? BLANK : money(pm.start);
       txtL(g, sTxt, lx, yc, p(13), pm.start == null ? '400' : '700', pm.start == null ? C.dash : ink);
       lx += measure(g, sTxt, p(13), pm.start == null ? '400' : '700');
+      var sd1 = pm.start == null ? '' : fmtShortDate(pm.startDate);
+      if (sd1) {
+        var sd1t = ' (' + sd1 + ')';
+        txtL(g, sd1t, lx, yc, p(11), '400', gray);
+        lx += measure(g, sd1t, p(11), '400');
+      }
       txtL(g, ' → ', lx, yc, p(12.5), '400', ink);
       lx += measure(g, ' → ', p(12.5), '400');
-      txtL(g, pm.end == null ? BLANK : money(pm.end), lx, yc, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+      var e1t = pm.end == null ? BLANK : money(pm.end);
+      txtL(g, e1t, lx, yc, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+      lx += measure(g, e1t, p(13), pm.end == null ? '400' : '700');
+      var ed1 = pm.end == null ? '' : fmtShortDate(pm.endDate);
+      if (ed1) {
+        var ed1t = ' (' + ed1 + ')';
+        txtL(g, ed1t, lx, yc, p(11), '400', gray);
+        lx += measure(g, ed1t, p(11), '400');
+      }
 
       var rt = '사용량 ' + (pm.usage == null ? BLANK : qtyNum(pm.usage)) + '㎥';
       txtR(g, rt, pvRight, yc, p(12.6), '700', ink);
@@ -959,9 +1007,23 @@
       var s2 = pm.start == null ? BLANK : money(pm.start);
       txtL(g, s2, lx2, y1, p(13), pm.start == null ? '400' : '700', pm.start == null ? C.dash : ink);
       lx2 += measure(g, s2, p(13), pm.start == null ? '400' : '700');
+      var sd2 = pm.start == null ? '' : fmtShortDate(pm.startDate);
+      if (sd2) {
+        var sd2t = ' (' + sd2 + ')';
+        txtL(g, sd2t, lx2, y1, p(11), '400', gray);
+        lx2 += measure(g, sd2t, p(11), '400');
+      }
       txtL(g, ' → ', lx2, y1, p(12.5), '400', ink);
       lx2 += measure(g, ' → ', p(12.5), '400');
-      txtL(g, pm.end == null ? BLANK : money(pm.end), lx2, y1, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+      var e2t = pm.end == null ? BLANK : money(pm.end);
+      txtL(g, e2t, lx2, y1, p(13), pm.end == null ? '400' : '700', pm.end == null ? C.dash : ink);
+      lx2 += measure(g, e2t, p(13), pm.end == null ? '400' : '700');
+      var ed2 = pm.end == null ? '' : fmtShortDate(pm.endDate);
+      if (ed2) {
+        var ed2t = ' (' + ed2 + ')';
+        txtL(g, ed2t, lx2, y1, p(11), '400', gray);
+        lx2 += measure(g, ed2t, p(11), '400');
+      }
 
       var rt2 = '사용량 ' + (pm.usage == null ? BLANK : qtyNum(pm.usage)) + '㎥';
       txtR(g, rt2, pvRight, y1, p(12.6), '700', ink);
