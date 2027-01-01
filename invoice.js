@@ -1,6 +1,7 @@
 /* =====================================================================
    서원가스 청구서·입금표 — Canvas로 그리고, 미리보기·수정·공유·저장까지
    맡는 공용 모듈 (v1.4.55 · 2026-12-27 개편 · 2026-12-28 요금청구서 수신자 이름만 · 입금계좌 강조·이전 교체일·입금영수증 정산금액 주황 강조·완납 간소화).
+   v1.4.61(2027-01-01): 정산(매출) 뒤에 결산과 같은 계량기 지침으로 찍은 체크는 청구 기준(useChk)으로 쓰지 않고 직전 결산 매출 기준으로 그립니다. 결산 직후·익월 초에 "○○ 정산"하며 결산과 같은 검침값을 체크로 남기면(추가 사용량 0) 종전에는 그 체크를 새 달 검침으로 보아 '2027년 1월분 · 이번 달 사용량 0㎥'로 나왔습니다(예: 168 김재훈 12/31 매출 1047~1103 뒤 1/1 체크 1103). 이제 체크 계량기가 마지막 매출의 끝 검침(메모 '전~후') 또는 최근 검침(c.lastReading)과 같을 때만 그 체크를 건너뛰어 '2026년 12월분 · 56㎥ · 282,800원' 결산 기준으로 나옵니다. 지침이 더 커진 임시 체크(+26㎥ 등)는 종전처럼 체크 기준 그대로입니다.
    v1.4.60(2026-12-29): 요금청구서 전월 사용량 띠(2줄·1줄 모두)의 검침 숫자 옆에 검침 날짜를 작은 회색 괄호로 붙입니다(시안 A — '검침 2,404 (10/31) → 2,440 (11/30)'). 날짜는 체크 기록에서 같은 지침을 찍은 날을 먼저 찾고, 없으면 장부 매출일(시작 검침은 그 시작값으로 끝난 이전 매출의 날짜)을 씁니다. 날짜가 없으면 종전처럼 숫자만 그립니다.
    v1.4.59(2026-12-28): 성우가스 명의 8곳(SEONGWOO_INVOICE_CODES) 공급자 정보를 사업자등록증에 맞게 바꿨습니다 — 상호 '성우가스' → '횡성성우가스', 등록번호 '' → '579-09-03388', 주소 '강원도 횡성군 둔내면 검두재길 71' → '강원특별자치도 횡성군 둔내면 검두재길 71' (대표 최봉현 · 전화 033-342-5889 · 팩스 없음 그대로). 요금청구서(drawBill) 상단 우측 상호·하단 푸터와 일반 명세표·입금영수증(drawDoc) 공급자 박스에 새 값이 들어가고, 길어진 상호·주소도 기본 글씨 크기 그대로 칸 안에 줄바꿈·겹침·넘침 없이 들어갑니다(공급자 박스 값은 field()의 fitFont로 칸 폭에 맞춤). 문자 초안 끝줄 '-성우가스-'는 그대로입니다.
    v1.4.58(2026-12-28): 요금청구서 수신자 이름을 시안 A 연한 남색 칩(#EEF2FB 바탕 · #0A3D91 1.5pt 테두리(경로 0.75pt 안쪽) · 모서리 8pt · 높이 40pt, y 101.2~141.2pt · 폭 글씨 폭 + 좌우 14pt, x 36.5pt)으로 감싸고, 이름 글씨는 시안 A 남색보다 진한 남색(#061A44) 24pt · 굵기 900(긴 이름은 24→14pt 축소 뒤 … 님 말줄임, 칩 폭도 줄어든 글씨 폭 + 28pt, 칩 최대폭 522.5pt). 입금영수증(drawDoc receipt=true) 오른쪽 위 고객명도 같은 문법의 연한 초록 칩(#E7F5EE 바탕 · #0B7A53 1.5pt 테두리 · 모서리 8pt · 높이 34pt = 21pt+13pt · 폭 글씨 폭 + 좌우 12pt, 오른쪽 끝 559pt) + 진한 초록 글씨(#053D2A) 21pt · 굵기 900(긴 이름은 21→12pt 축소 뒤 … 님 말줄임, 칩 폭도 글씨 폭 + 24pt). 일반 명세표(receipt=false) 오른쪽 위 고객명은 accent(남색) 대신 잉크색(C.ink #0F172A) 21pt · 굵기 900 — 칩 없이 검은 글씨.
@@ -488,7 +489,24 @@
 
     var latestVol = volSales[0] || null;
     var latestChk = meterChecks[0] || null;
-    var useChk = !!(latestChk && (!latestVol || cleanDate(latestChk.date) > cleanDate(latestVol.date)));
+    /* v1.4.61 — 정산(매출) 뒤에 같은 계량기 지침으로 찍은 체크는 청구 기준으로 쓰지 않는다.
+       결산 직후·익월 초에 "○○ 정산"하며 결산과 같은 지침을 체크로 남기면(추가 사용량 0)
+       그 체크는 새 달의 검침이 아니라 방금 결산한 달의 검침이다. 예: 168 김재훈
+       12/31 매출 1047~1103 뒤 1/1 체크 1103 → 체크 기준이면 '2027년 1월분 0㎥'가 되므로
+       결산 매출 기준 '2026년 12월분 · 56㎥ · 282,800원'으로 그린다.
+       체크 계량기가 결산 지침(마지막 매출의 끝 검침, 없으면 최근 검침)과 같을 때만이며,
+       지침이 더 커진 임시 체크(+26㎥ 등)는 종전처럼 체크 기준으로 청구한다. */
+    var settledMeter = null;
+    if (latestVol) {
+      var lvr = parseRange(latestVol.memo);
+      settledMeter = lvr ? lvr.b : nz(c.lastReading);
+    }
+    var lastReadMeter = nz(c.lastReading);
+    var chkMeter = latestChk ? nz(latestChk.meter) : null;
+    var chkSameAsSettled = !!(latestVol && latestChk && chkMeter != null &&
+      ((settledMeter != null && chkMeter === settledMeter) ||
+       (lastReadMeter != null && chkMeter === lastReadMeter)));
+    var useChk = !!(latestChk && (!latestVol || cleanDate(latestChk.date) > cleanDate(latestVol.date)) && !chkSameAsSettled);
 
     var cur = null, prev = null, curDate = '', prevDate = '', usage = null, price = null, amount = null;
     var fromLedger = false, prevVol = null;
